@@ -14,10 +14,13 @@ from reportlab.platypus import (
     Paragraph,
 )
 from xml.sax.saxutils import escape
+
+from sentry_sdk import trace
 from .document_layout import paragraph, ASSETS
 from .invoice_units import display_quantity
 
 
+@trace(op="document.render")
 def render_invoice_pdf(snapshot):
     receipt = snapshot.get("title") == "Receipt"
     output = BytesIO()

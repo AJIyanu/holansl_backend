@@ -24,6 +24,7 @@ from .auth_security import (
     validate_session_context,
     verify_email_challenge,
 )
+from .system_health import can_view_system_health
 from .models import (
     AuditLog,
     AuthenticationSession,
@@ -1294,6 +1295,7 @@ class CurrentUserSerializer(serializers.ModelSerializer):
     roles = serializers.SerializerMethodField()
     permissions = serializers.SerializerMethodField()
     profile = CurrentUserStaffProfileSerializer(read_only=True)
+    can_view_system_health = serializers.SerializerMethodField()
 
     class Meta:
         model = User
@@ -1308,7 +1310,11 @@ class CurrentUserSerializer(serializers.ModelSerializer):
             "roles",
             "permissions",
             "profile",
+            "can_view_system_health",
         )
+
+    def get_can_view_system_health(self, obj):
+        return can_view_system_health(obj)
 
     def get_roles(self, obj):
         return list(obj.groups.values_list("name", flat=True))

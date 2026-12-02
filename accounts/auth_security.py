@@ -265,20 +265,20 @@ def _send_login_attack_alert(email):
             continue
 
 
-@transaction.atomic
 def validate_session_context(session, request):
     now = timezone.now()
+    activity_cutoff = now - timedelta(minutes=10)
+
     if settings.APP_ENV == "development":
-        session.last_seen_at = now
-        session.save(update_fields=["last_seen_at"])
+        AuthenticationSession.objects.filter(
+            pk=session.pk,
+            revoked_at__isnull=True,
+            expires_at__gt=now,
+            last_seen_at__lte=activity_cutoff,
+        ).update(last_seen_at=now)
         return True
 
     context = trusted_context(request)
-    session = (
-        AuthenticationSession.objects.select_for_update()
-        .select_related("user")
-        .get(pk=session.pk)
-    )
     reason = ""
     if session.device_hash and context.device_hash != session.device_hash:
         reason = "a material device or browser change"
@@ -300,41 +300,42 @@ def validate_session_context(session, request):
             reason = "impossible travel"
 
     if reason:
-        session.revoked_at = now
-        session.revoke_reason = "session_risk"
-        session.risk_status = "REVOKED"
-        session.risk_reason = reason
-        session.save(
-            update_fields=[
-                "revoked_at",
-                "revoke_reason",
-                "risk_status",
-                "risk_reason",
-            ]
+        revoked = AuthenticationSession.objects.filter(
+            pk=session.pk,
+            revoked_at__isnull=True,
+            expires_at__gt=now,
+        ).update(
+            revoked_at=now,
+            revoke_reason="session_risk",
+            risk_status="REVOKED",
+            risk_reason=reason,
         )
-        transaction.on_commit(lambda: _send_security_alert(session, reason))
+        if revoked:
+            session.revoked_at = now
+            session.revoke_reason = "session_risk"
+            session.risk_status = "REVOKED"
+            session.risk_reason = reason
+            transaction.on_commit(lambda: _send_security_alert(session, reason))
         return False
 
-    session.ip_address = context.ip_address
-    session.user_agent = context.user_agent
-    session.device_hash = context.device_hash
-    session.country_code = context.country_code or session.country_code
-    session.region = context.region or session.region
-    session.city = context.city or session.city
-    session.latitude = context.latitude or session.latitude
-    session.longitude = context.longitude or session.longitude
-    session.last_seen_at = now
-    session.save(
-        update_fields=[
-            "ip_address",
-            "user_agent",
-            "device_hash",
-            "country_code",
-            "region",
-            "city",
-            "latitude",
-            "longitude",
-            "last_seen_at",
-        ]
+    AuthenticationSession.objects.filter(
+        pk=session.pk,
+        revoked_at__isnull=True,
+        expires_at__gt=now,
+        last_seen_at__lte=activity_cutoff,
+    ).update(
+        ip_address=context.ip_address,
+        user_agent=context.user_agent,
+        device_hash=context.device_hash,
+        country_code=context.country_code or session.country_code,
+        region=context.region or session.region,
+        city=context.city or session.city,
+        latitude=(
+            context.latitude if context.latitude is not None else session.latitude
+        ),
+        longitude=(
+            context.longitude if context.longitude is not None else session.longitude
+        ),
+        last_seen_at=now,
     )
     return True

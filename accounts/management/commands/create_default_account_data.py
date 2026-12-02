@@ -1,8 +1,12 @@
 from django.contrib.auth.models import Permission
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
 from accounts.models import Department, Role
+
+
+PROCUREMENT_OFFICER = "Procurement Officer"
+QUOTATION_CODENAMES = ("issue_clientquotation", "communicate_clientquotation")
 
 
 DEPARTMENTS = [
@@ -115,9 +119,10 @@ ROLE_PERMISSION_RULES = {
             "moderate_taskcomment",
         ],
     },
-    "Procurement Officer": {
+    PROCUREMENT_OFFICER: {
         "apps": ["crm", "procurement", "tasks"],
         "actions": ["add", "change", "view"],
+        "extra_codenames": QUOTATION_CODENAMES,
     },
     "Account Officer": {
         "apps": ["crm", "ledger", "tasks"],
@@ -145,8 +150,19 @@ ROLE_PERMISSION_RULES = {
 class Command(BaseCommand):
     help = "Creates default departments, roles and role permissions safely."
 
+    def add_arguments(self, parser):
+        parser.add_argument(
+            "--grant-procurement-quotation-permissions",
+            action="store_true",
+            help="Add only the issue and communicate permissions to the existing Procurement Officer role.",
+        )
+
     @transaction.atomic
     def handle(self, *args, **options):
+        if options["grant_procurement_quotation_permissions"]:
+            self.grant_procurement_quotation_permissions()
+            return
+
         for department_data in DEPARTMENTS:
             # Codes are stable identifiers; names may have been edited by staff.
             department = Department.objects.filter(code=department_data["code"]).first()
@@ -208,4 +224,27 @@ class Command(BaseCommand):
 
         self.stdout.write(
             self.style.SUCCESS("Default account data configured successfully.")
+        )
+
+    def grant_procurement_quotation_permissions(self):
+        try:
+            role = Role.objects.get(name=PROCUREMENT_OFFICER)
+        except Role.DoesNotExist:
+            raise CommandError("The Procurement Officer role does not exist.") from None
+
+        permissions = list(
+            Permission.objects.filter(
+                content_type__app_label="procurement",
+                content_type__model="clientquotation",
+                codename__in=QUOTATION_CODENAMES,
+            )
+        )
+        if len(permissions) != len(QUOTATION_CODENAMES):
+            raise CommandError(
+                "Quotation permissions are missing. Check the procurement migrations."
+            )
+
+        role.permissions.add(*permissions)
+        self.stdout.write(
+            self.style.SUCCESS("Procurement Officer quotation permissions are set.")
         )

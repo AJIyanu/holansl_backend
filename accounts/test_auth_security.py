@@ -228,3 +228,90 @@ class EmailMFAAuthenticationTests(APITestCase):
         self.assertEqual(session.risk_status, "REVOKED")
         self.assertEqual(session.risk_reason, "impossible travel")
         self.assertIsNotNone(session.revoked_at)
+
+    @override_settings(
+        APP_ENV="production",
+        AUTH_CONTEXT_SIGNING_KEY="test-context-key",
+        NOTIFICATION_EMAIL_ENABLED=False,
+    )
+    @patch("accounts.auth_security._send_security_alert")
+    @patch("accounts.auth_security._send_otp")
+    @patch("accounts.auth_security.secrets.randbelow", return_value=123456)
+    def test_device_change_revokes_session_once(
+        self, _random, _send_otp, send_security_alert
+    ):
+        nigeria = self.signed_context(
+            country="NG", latitude="6.5244", longitude="3.3792"
+        )
+        login = self.client.post(
+            reverse("token_obtain_pair"),
+            {"username": self.user.email, "password": self.password},
+            format="json",
+            **nigeria,
+        )
+        verified = self.client.post(
+            reverse("email-mfa-verify"),
+            {"challenge_id": login.data["challenge_id"], "code": "123456"},
+            format="json",
+            **nigeria,
+        )
+        encoded = nigeria["HTTP_X_HOLAN_CLIENT_CONTEXT"]
+        padding = "=" * (-len(encoded) % 4)
+        payload = json.loads(base64.urlsafe_b64decode(encoded + padding))
+        payload["ua"] = "Different Browser/2.0 Different OS"
+        encoded = (
+            base64.urlsafe_b64encode(json.dumps(payload).encode()).decode().rstrip("=")
+        )
+        changed_device = {
+            "HTTP_X_HOLAN_CLIENT_CONTEXT": encoded,
+            "HTTP_X_HOLAN_CLIENT_SIGNATURE": hmac.new(
+                b"test-context-key", encoded.encode(), hashlib.sha256
+            ).hexdigest(),
+        }
+
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {verified.data['access']}")
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.get(reverse("current-user"), **changed_device)
+
+        self.assertIn(
+            response.status_code,
+            {status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN},
+        )
+        session = AuthenticationSession.objects.get(user=self.user)
+        self.assertEqual(session.risk_status, "REVOKED")
+        self.assertEqual(session.risk_reason, "a material device or browser change")
+        send_security_alert.assert_called_once()
+
+    @override_settings(
+        APP_ENV="production",
+        AUTH_CONTEXT_SIGNING_KEY="test-context-key",
+    )
+    @patch("accounts.auth_security._send_otp")
+    @patch("accounts.auth_security.secrets.randbelow", return_value=123456)
+    def test_normal_request_does_not_rewrite_recent_session_activity(
+        self, _random, _send
+    ):
+        nigeria = self.signed_context(
+            country="NG", latitude="6.5244", longitude="3.3792"
+        )
+        login = self.client.post(
+            reverse("token_obtain_pair"),
+            {"username": self.user.email, "password": self.password},
+            format="json",
+            **nigeria,
+        )
+        verified = self.client.post(
+            reverse("email-mfa-verify"),
+            {"challenge_id": login.data["challenge_id"], "code": "123456"},
+            format="json",
+            **nigeria,
+        )
+        session = AuthenticationSession.objects.get(user=self.user)
+        original_last_seen = session.last_seen_at
+
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {verified.data['access']}")
+        response = self.client.get(reverse("current-user"), **nigeria)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        session.refresh_from_db()
+        self.assertEqual(session.last_seen_at, original_last_seen)

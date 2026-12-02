@@ -123,6 +123,24 @@ that exact PDF through the shared document email provider. Only successful file
 retrieval or provider acceptance records the corresponding Download, Print or Email
 communication and appends a detailed linked activity to every quotation item.
 
+The Procurement Officer default role includes `issue_clientquotation` and
+`communicate_clientquotation`. To add these two grants to an existing
+production role without running the full seed, use the deployed backend shell.
+
+```bash
+python manage.py create_default_account_data --grant-procurement-quotation-permissions
+```
+
+The command is safe to repeat and preserves the role's other permissions.
+Before the code is deployed, an authorized admin can use **Roles & Permissions**
+to add **Can issue client quotations** and **Can communicate client quotations**
+to **Procurement Officer**. The updated defaults retain those grants on later
+deployments.
+
+Reload the quotation page as a Procurement Officer to check a draft for
+**Issue quotation** and an issued quotation with a stored PDF for **Download
+PDF**, **Print**, and **Email**.
+
 Quotation detail and action routes use the human-readable reference, for example
 `/procurement/client-quotations/HOL-QTN-261113-01/`. Drafts may be edited in place.
 Editing an issued quotation preserves its immutable snapshot/PDF as a numbered

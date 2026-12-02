@@ -96,6 +96,19 @@ role-assignment controls may need a separately approved change_role visibility c
 - UI follow-up: migrate remaining module-specific hard-coded colours only through
   approved scoped changes; token configuration does not imply every page is redesigned.
 
+## G01 — DEFERRED: additive GraphQL evaluation
+
+- Keep all existing REST endpoints active; GraphQL must be additive rather than a
+  production replacement.
+- Begin with read-only queries for one non-financial screen and reuse existing
+  Django service, permission and queryset-scope rules.
+- Enforce query depth, complexity, pagination and resolver query-count limits.
+- Compare performance, authorization and operational visibility with the existing
+  REST/page-aggregate approach before migrating another screen.
+- Migrate one page at a time only after explicit approval. Keep sensitive
+  mutations, uploads and protected document downloads on REST until independently
+  reviewed and proven safe.
+
 
 ## P01 — Procurement redesign
 

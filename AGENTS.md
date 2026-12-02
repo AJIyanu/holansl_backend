@@ -27,6 +27,11 @@ documents are standards/specifications, not additional agent entry points.
   Once approved, write files directly; no manual-copy code or Bash scaffolding is
   required. Stage-by-stage pauses are not mandatory within the approved scope.
 - Implement backend before dependent frontend work.
+- Internal frontend navigation must use Next.js `Link`, not raw anchors or
+  `window.location`. Action controls must use the shared shadcn `Button`, not raw
+  button elements. Button-styled internal navigation must use `Button asChild`
+  with `Link`. Retain semantic anchors for external URLs, downloads, `mailto:`
+  and `tel:` links.
 - Inspect both repositories as needed, but modify only the repository authorized
   for the task unless the user explicitly permits changes to both.
 - Preserve unrelated changes. Ask about material conflicts; do not turn an old

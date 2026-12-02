@@ -13,6 +13,8 @@ https://docs.djangoproject.com/en/5.2/ref/settings/
 from pathlib import Path
 from datetime import timedelta
 import os
+
+from .telemetry import configure_sentry
 from dotenv import load_dotenv
 import dj_database_url
 from django.core.exceptions import ImproperlyConfigured
@@ -704,3 +706,21 @@ LEDGER_DOCUMENT_COMPANY = {
     "email": os.getenv("HOLAN_DOCUMENT_EMAIL", "operations@holansl.com").strip(),
     "phone": os.getenv("HOLAN_DOCUMENT_PHONE", "").strip(),
 }
+
+
+SYSTEM_HEALTH_BOOTSTRAP_USER_ID = os.getenv("SYSTEM_HEALTH_BOOTSTRAP_USER_ID", "").strip().lower()
+SYSTEM_HEALTH_REDIS_URL = os.getenv("SYSTEM_HEALTH_REDIS_URL")
+if SYSTEM_HEALTH_REDIS_URL:
+    CACHES["system_health"] = {
+        "BACKEND": "django_redis.cache.RedisCache",
+        "LOCATION": SYSTEM_HEALTH_REDIS_URL,
+        "KEY_PREFIX": "holansl-system-health",
+        "OPTIONS": {
+            "SOCKET_CONNECT_TIMEOUT": 2,
+            "SOCKET_TIMEOUT": 2,
+            "SERIALIZER": "django_redis.serializers.json.JSONSerializer",
+        },
+    }
+
+
+configure_sentry(APP_ENV)

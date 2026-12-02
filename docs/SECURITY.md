@@ -28,6 +28,12 @@ Risk revocation and a newly blocked account trigger sensitive email-only alerts 
 the user and optional comma-separated `SECURITY_ALERT_EMAILS` recipients. Provider
 failure never restores a risky session.
 
+Ordinary authenticated requests evaluate saved device/location context without
+locking the session row. Recent sessions persist activity/location at most once
+per ten minutes through a conditional update that applies only while the session
+remains active. Risk detection atomically changes an active session to revoked;
+normal activity writes cannot clear or overwrite that revocation.
+
 Device and impossible-travel evaluation is skipped only when
 `APP_ENV=development`, because localhost does not receive Vercel's signed location
 context and browser metadata can vary across local proxies. Production retains the

@@ -1,5 +1,6 @@
 from io import StringIO
 
+from django.contrib.auth.models import Permission
 from django.core.management import call_command
 from django.test import TestCase
 
@@ -67,3 +68,35 @@ class DefaultAccountDataTests(TestCase):
         self.assertEqual((by_code.name, by_code.code), ("Accounting", "ACC"))
         self.assertEqual((by_name.name, by_name.code), ("Account", "FIN"))
         self.assertEqual(Department.objects.count(), len(DEPARTMENTS) + 1)
+
+    def test_procurement_officer_defaults_include_quotation_actions(self):
+        self.seed()
+        role = Role.objects.get(name="Procurement Officer")
+        codenames = set(
+            role.permissions.filter(
+                content_type__app_label="procurement",
+                content_type__model="clientquotation",
+            ).values_list("codename", flat=True)
+        )
+        self.assertIn("issue_clientquotation", codenames)
+        self.assertIn("communicate_clientquotation", codenames)
+        self.assertNotIn("revise_clientquotation", codenames)
+        self.assertNotIn("remove_clientquotation", codenames)
+
+    def test_targeted_quotation_grant_preserves_other_role_permissions(self):
+        role = Role.objects.create(name="Procurement Officer")
+        custom = Permission.objects.get(
+            content_type__app_label="procurement", codename="revise_clientquotation"
+        )
+        role.permissions.add(custom)
+        for _ in range(2):
+            call_command(
+                "create_default_account_data",
+                "--grant-procurement-quotation-permissions",
+                stdout=StringIO(),
+            )
+        self.assertEqual(
+            set(role.permissions.values_list("codename", flat=True)),
+            {"issue_clientquotation", "communicate_clientquotation", custom.codename},
+        )
+        self.assertFalse(Department.objects.exists())

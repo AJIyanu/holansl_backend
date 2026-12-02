@@ -81,6 +81,9 @@ serializer validation and service rules can impose additional restrictions.
   material device change or impossible travel revokes the session and requires a
   fresh password/email-OTP login. Session responses expose approximate location,
   activity and risk status to the owning user, never the signing envelope or key.
+  Normal requests do not lock or rewrite the session row. Activity/location is
+  conditionally persisted at most once every ten minutes, while risk revocation is
+  an atomic active-to-revoked transition that ordinary updates cannot reverse.
   Development sessions skip device and impossible-travel evaluation so unsigned
   localhost requests cannot revoke themselves; their expiry and manual/logout
   revocation checks remain enforced.
@@ -167,3 +170,12 @@ Use isolated local test settings and run manage.py test accounts --keepdb.
 Review accounts/tests.py and accounts/test_hierarchy.py; cover permissions,
 hierarchy cycles, reset expiry/reuse, neutral reset responses and audit events.
 No email or AI requests were sent as part of this documentation review.
+
+## System Health
+
+`GET /account/system-health/` returns the latest PostgreSQL snapshot, daily
+storage history and collection status. It is private and requires an active
+staff CEO or CTO with `accounts.view_system_health`, or the configured bootstrap
+superuser. The `can_view_system_health` field returned by `GET /account/me/`
+uses the same rule. See the [System Health runbook](../operations/SYSTEM_HEALTH.md)
+for configuration and the staging verification steps.

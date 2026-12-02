@@ -21,6 +21,9 @@ class User(AbstractUser):
     email = models.EmailField(_("email address"), unique=True)
     must_change_password = models.BooleanField(default=False)
 
+    class Meta(AbstractUser.Meta):
+        permissions = [("view_system_health", "Can view system health")]
+
     def __str__(self):
         return self.username
 
