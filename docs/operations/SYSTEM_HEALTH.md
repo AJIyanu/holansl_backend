@@ -44,8 +44,18 @@ client connections require separate provider metrics.
 
 ## Sentry setup
 
-Create projects for the browser, the Next.js server and Django in the same
-Sentry organization. Configure these environment variables.
+The HolanSL Sentry organization slug is `holan-integrated-services-limi` and
+its region is `de`. The three projects are already provisioned.
+
+| Component | Project slug | Numeric project ID |
+| --- | --- | --- |
+| Browser | `holansl-browser` | `4512532637614160` |
+| Next.js server | `holansl-next-server` | `4512532637220944` |
+| Django | `holansl-django` | `4512532637548624` |
+
+Retrieve each DSN from the project's **Client Keys (DSN)** settings or run
+`sentry dsn list holan-integrated-services-limi/<project-slug>`. Configure these
+environment variables.
 
 | Service | Settings |
 | --- | --- |
