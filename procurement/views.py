@@ -200,7 +200,10 @@ class ItemImageViewSet(viewsets.ReadOnlyModelViewSet):
     queryset = m.RequestedItemImage.objects.select_related("item__request")
     serializer_class = z.ItemImageSerializer
     permission_classes = [ProcurementPermission]
-    action_permissions = {"download": "procurement.download_itemimage"}
+    action_permissions = {
+        "download": "procurement.download_itemimage",
+        "preview": "procurement.download_itemimage",
+    }
     http_method_names = ["get", "head", "options"]
 
     @action(detail=True, methods=["get"])
@@ -214,6 +217,20 @@ class ItemImageViewSet(viewsets.ReadOnlyModelViewSet):
             filename=downloaded.filename,
         )
         response["Cache-Control"] = "private, no-store"
+        return response
+
+    @action(detail=True, methods=["get"])
+    def preview(self, request, pk=None):
+        row = self.get_object()
+        downloaded = services.download_image(row)
+        response = FileResponse(
+            downloaded.file_object,
+            content_type=downloaded.mime_type,
+            as_attachment=False,
+            filename=downloaded.filename,
+        )
+        response["Cache-Control"] = "private, no-store"
+        response["Content-Disposition"] = f'inline; filename="{downloaded.filename}"'
         return response
 
 

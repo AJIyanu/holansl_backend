@@ -226,3 +226,13 @@ the request `APPROVED`. Approved requests expose protected PDF and email actions
 Procurement without granting broad Sales Ledger access. Every decision appends an
 attributed item activity. Migrations 0016 and Ledger 0030 add this workflow and are
 operator-applied.
+
+## Item media preview
+
+Item sample uploads accept JPEG, PNG, WebP, MP4 and WebM files, with a maximum of
+five media files at 5 MB each. `GET /procurement/item-images/{id}/preview/` uses
+the same `download_itemimage` permission and streams the recorded private file
+inline for protected image preview and browser video playback. The existing
+`GET .../{id}/download/` action remains an attachment download. Upload and removal
+activities identify the affected media files and remain locked for delivered or
+closed items.

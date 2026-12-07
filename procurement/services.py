@@ -340,10 +340,10 @@ def change_status(user, item, data):
 
 
 def _picture_description(name, verb, count, previous_count, current_count):
-    pictures = "a picture sample" if count == 1 else f"{count} picture samples"
+    pictures = "a media sample" if count == 1 else f"{count} media samples"
     return (
-        f"{name} {verb} {pictures} through the Procurement item picture manager; "
-        f"the stored picture count changed from {previous_count} to {current_count}."
+        f"{name} {verb} {pictures} through the Procurement item media manager; "
+        f"the stored media count changed from {previous_count} to {current_count}."
     )
 
 
@@ -358,19 +358,23 @@ def upload_images(user, item, uploads, caption=""):
         raise ValidationError("Delivered or closed items cannot change pictures.")
     uploads = list(uploads)
     if not uploads:
-        raise ValidationError({"files": "Choose at least one picture sample."})
+        raise ValidationError({"files": "Choose at least one image or video."})
     previous_count = item.images.count()
     if previous_count + len(uploads) > 5:
-        raise ValidationError({"files": "An item can have at most 5 picture samples."})
+        raise ValidationError({"files": "An item can have at most 5 media files."})
     for uploaded in uploads:
         if uploaded.size > 5 * 1024 * 1024:
-            raise ValidationError({"files": "Each picture must be 5 MB or smaller."})
+            raise ValidationError({"files": "Each media file must be 5 MB or smaller."})
         if (uploaded.content_type or "").lower() not in {
             "image/jpeg",
             "image/png",
             "image/webp",
+            "video/mp4",
+            "video/webm",
         }:
-            raise ValidationError({"files": "Upload JPEG, PNG or WebP pictures."})
+            raise ValidationError(
+                {"files": "Upload JPEG, PNG, WebP, MP4 or WebM files."}
+            )
     storage = get_document_storage("supabase")
     last_position = item.images.aggregate(value=Max("position"))["value"]
     position = last_position + 1 if last_position is not None else 0

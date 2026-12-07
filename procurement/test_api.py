@@ -42,6 +42,7 @@ class ProcurementItemRequestTests(APITestCase):
                 "change_requesteditem",
                 "add_requesteditemimage",
                 "delete_requesteditemimage",
+                "download_itemimage",
                 "add_supplierquote",
                 "change_supplierquote",
                 "view_supplierquote",
@@ -655,7 +656,7 @@ class ProcurementItemRequestTests(APITestCase):
             activity = ItemActivity.objects.get(
                 item_id=item_id, title_code="PICTURES_ADDED"
             )
-            self.assertIn("added 2 picture samples", activity.description)
+            self.assertIn("added 2 media samples", activity.description)
 
             removed = self.client.delete(
                 reverse("requested-item-images", args=[item_id]),
@@ -666,8 +667,30 @@ class ProcurementItemRequestTests(APITestCase):
             activity = ItemActivity.objects.get(
                 item_id=item_id, title_code="PICTURES_REMOVED"
             )
-            self.assertIn("removed 2 picture samples", activity.description)
+            self.assertIn("removed 2 media samples", activity.description)
             self.assertEqual(len(storage.deleted), 2)
+
+    def test_video_media_upload_and_inline_preview_are_supported(self):
+        created = self.client.post(
+            reverse("item-request-list"), self.request_payload(), format="json"
+        )
+        item_id = created.data["items"][0]["id"]
+        storage = FakePictureStorage()
+        with patch("procurement.services.get_document_storage", return_value=storage):
+            added = self.client.post(
+                reverse("requested-item-images", args=[item_id]),
+                {"files": [picture_file("sample.mp4", content_type="video/mp4")]},
+                format="multipart",
+            )
+            self.assertEqual(added.status_code, status.HTTP_201_CREATED)
+            self.assertEqual(added.data[0]["mime_type"], "video/mp4")
+
+            preview = self.client.get(
+                reverse("item-image-preview", args=[added.data[0]["id"]])
+            )
+            self.assertEqual(preview.status_code, status.HTTP_200_OK)
+            self.assertEqual(preview["Content-Type"], "video/mp4")
+            self.assertTrue(preview["Content-Disposition"].startswith("inline;"))
 
     def test_picture_batches_append_to_existing_image_and_after_removal(self):
         created = self.client.post(
@@ -1235,13 +1258,13 @@ class ProcurementItemRequestTests(APITestCase):
         client.models.generate_content.assert_called_once()
 
 
-def picture_file(name, size=None):
+def picture_file(name, size=None, content_type="image/png"):
     content = base64.b64decode(
         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
     )
     if size and size > len(content):
         content += b"\0" * (size - len(content))
-    return SimpleUploadedFile(name, content, content_type="image/png")
+    return SimpleUploadedFile(name, content, content_type=content_type)
 
 
 class FakePictureStorage:

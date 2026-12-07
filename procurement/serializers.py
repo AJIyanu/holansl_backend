@@ -283,7 +283,7 @@ class InvoiceRequestSerializer(serializers.ModelSerializer):
 
 class ImagesInput(serializers.Serializer):
     files = serializers.ListField(
-        child=serializers.ImageField(), min_length=1, max_length=5
+        child=serializers.FileField(), min_length=1, max_length=5
     )
     caption = serializers.CharField(max_length=255, required=False, allow_blank=True)
 
