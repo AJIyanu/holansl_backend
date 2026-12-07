@@ -236,3 +236,9 @@ inline for protected image preview and browser video playback. The existing
 `GET .../{id}/download/` action remains an attachment download. Upload and removal
 activities identify the affected media files and remain locked for delivered or
 closed items.
+
+Generated quotations and waybills use the shared HolanSL Procurement & Logistics
+horizontal logo asset also used by the dashboard. Generated invoices and receipts
+use the same document header. PDF currency text uses the embedded DejaVu Sans
+font for `₦`; if that font or glyph is unavailable, NGN is rendered as the safe
+alphabetic fallback.

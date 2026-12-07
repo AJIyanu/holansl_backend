@@ -16,7 +16,13 @@ from reportlab.platypus import (
 from xml.sax.saxutils import escape
 
 from sentry_sdk import trace
-from .document_layout import paragraph, ASSETS
+from .document_layout import (
+    DOCUMENT_BOLD_FONT,
+    DOCUMENT_FONT,
+    currency_prefix,
+    draw_document_logo,
+    paragraph,
+)
 from .invoice_units import display_quantity
 
 
@@ -45,22 +51,7 @@ def render_invoice_pdf(snapshot):
         canvas.saveState()
         right = A4[0] - 44
         top = A4[1]
-        canvas.drawImage(
-            str(ASSETS / "logo-mark.png"),
-            right - 180,
-            top - 89,
-            width=55,
-            height=51,
-            mask="auto",
-        )
-        canvas.drawImage(
-            str(ASSETS / "logo-wordmark.png"),
-            right - 120,
-            top - 87,
-            width=120,
-            height=58,
-            mask="auto",
-        )
+        draw_document_logo(canvas, top=top)
         contact = "\n".join(
             f"{label}: {company[key]}"
             for key, label in [
@@ -72,22 +63,19 @@ def render_invoice_pdf(snapshot):
         )
         contact += "\n24, Damin Plaza, MKO Abiola Way, Ringroad, Ibadan, Oyo, Nigeria."
         style = ParagraphStyle(
-            "contact", fontName="Holan", fontSize=8, leading=11, alignment=2
+            "contact", fontName=DOCUMENT_FONT, fontSize=8, leading=11, alignment=2
         )
         block = Paragraph(escape(contact).replace("\n", "<br/>"), style)
         _, height = block.wrap(width, 60)
         block.drawOn(canvas, 44, top - 103 - height)
-        canvas.setFont("HolanBold", 21)
+        canvas.setFont(DOCUMENT_BOLD_FONT, 21)
         canvas.drawRightString(right, top - 184, "RECEIPT" if receipt else "INVOICE")
-        canvas.setFont("Holan", 7)
+        canvas.setFont(DOCUMENT_FONT, 7)
         canvas.drawRightString(right, 23, f"Page {document.page}")
         canvas.restoreState()
 
     def money(value):
-        symbol = {"NGN": "₦", "USD": "$", "GBP": "£"}.get(
-            snapshot["currency"], snapshot["currency"] + " "
-        )
-        return f"{symbol}{Decimal(value):,.2f}"
+        return f"{currency_prefix(snapshot['currency'])}{Decimal(value):,.2f}"
 
     story = [
         paragraph("Received from:" if receipt else "Billed to:"),
@@ -115,13 +103,13 @@ def render_invoice_pdf(snapshot):
         story.append(Spacer(1, 12))
     heading = ParagraphStyle(
         "table-heading",
-        fontName="HolanBold",
+        fontName=DOCUMENT_BOLD_FONT,
         fontSize=9,
         leading=13,
         textColor=colors.white,
     )
     right_style = ParagraphStyle(
-        "number", fontName="Holan", fontSize=9, leading=13, alignment=2
+        "number", fontName=DOCUMENT_FONT, fontSize=9, leading=13, alignment=2
     )
 
     def number(value):
@@ -172,7 +160,7 @@ def render_invoice_pdf(snapshot):
     )
     story.append(table)
     total_style = ParagraphStyle(
-        "total", parent=right_style, fontName="HolanBold", textColor=colors.white
+        "total", parent=right_style, fontName=DOCUMENT_BOLD_FONT, textColor=colors.white
     )
     total_rows = [
         [
@@ -250,7 +238,7 @@ def render_invoice_pdf(snapshot):
             paragraph("Amount received in words: " + snapshot["amount_in_words"]),
         ]
     signature_style = ParagraphStyle(
-        "signature", fontName="Holan", fontSize=9, leading=13, alignment=1
+        "signature", fontName=DOCUMENT_FONT, fontSize=9, leading=13, alignment=1
     )
     signature = Table(
         [

@@ -1,7 +1,6 @@
 """Waybill PDF rendered from its immutable issue snapshot."""
 
 from io import BytesIO
-from pathlib import Path
 from decimal import Decimal
 from xml.sax.saxutils import escape
 
@@ -11,24 +10,23 @@ from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
-ASSETS = Path(settings.BASE_DIR) / "ledger" / "assets"
-
+from ledger.document_layout import DOCUMENT_BOLD_FONT, DOCUMENT_FONT, draw_document_logo
 
 def render_waybill_pdf(snapshot):
     output = BytesIO()
     navy = colors.HexColor("#04035e")
     width = A4[0] - 88
     normal = ParagraphStyle(
-        "waybill-normal", fontName="Helvetica", fontSize=9, leading=13
+        "waybill-normal", fontName=DOCUMENT_FONT, fontSize=9, leading=13
     )
     right = ParagraphStyle("waybill-right", parent=normal, alignment=2)
     heading = ParagraphStyle(
         "waybill-heading",
         parent=normal,
-        fontName="Helvetica-Bold",
+        fontName=DOCUMENT_BOLD_FONT,
         textColor=colors.white,
     )
-    bold = ParagraphStyle("waybill-bold", parent=normal, fontName="Helvetica-Bold")
+    bold = ParagraphStyle("waybill-bold", parent=normal, fontName=DOCUMENT_BOLD_FONT)
     company = settings.LEDGER_DOCUMENT_COMPANY
 
     def p(value, style=normal):
@@ -38,22 +36,7 @@ def render_waybill_pdf(snapshot):
         canvas.saveState()
         top = A4[1]
         edge = A4[0] - 44
-        canvas.drawImage(
-            str(ASSETS / "logo-mark.png"),
-            edge - 180,
-            top - 89,
-            width=55,
-            height=51,
-            mask="auto",
-        )
-        canvas.drawImage(
-            str(ASSETS / "logo-wordmark.png"),
-            edge - 120,
-            top - 87,
-            width=120,
-            height=58,
-            mask="auto",
-        )
+        draw_document_logo(canvas, top=top)
         contact = "\n".join(
             filter(
                 None,
@@ -74,9 +57,9 @@ def render_waybill_pdf(snapshot):
         )
         _, height = block.wrap(width, 60)
         block.drawOn(canvas, 44, top - 103 - height)
-        canvas.setFont("Helvetica-Bold", 21)
+        canvas.setFont(DOCUMENT_BOLD_FONT, 21)
         canvas.drawRightString(edge, top - 184, "WAYBILL")
-        canvas.setFont("Helvetica", 7)
+        canvas.setFont(DOCUMENT_FONT, 7)
         canvas.drawRightString(edge, 23, f"Page {doc.page}")
         canvas.restoreState()
 
