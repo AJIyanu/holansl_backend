@@ -20,6 +20,9 @@ class User(AbstractUser):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     email = models.EmailField(_("email address"), unique=True)
     must_change_password = models.BooleanField(default=False)
+    profile_picture_storage_path = models.CharField(max_length=1500, blank=True)
+    profile_picture_mime_type = models.CharField(max_length=100, blank=True)
+    profile_picture_updated_at = models.DateTimeField(null=True, blank=True)
 
     class Meta(AbstractUser.Meta):
         permissions = [("view_system_health", "Can view system health")]
@@ -189,9 +192,6 @@ class StaffProfile(models.Model):
     sex = models.CharField(max_length=1, choices=Sex.choices, null=True, blank=True)
     date_of_birth = models.DateField(null=True, blank=True)
     nationality = models.CharField(max_length=100, blank=True, default="Nigerian")
-    profile_picture_storage_path = models.CharField(max_length=1500, blank=True)
-    profile_picture_mime_type = models.CharField(max_length=100, blank=True)
-    profile_picture_updated_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         verbose_name = _("Staff Profile")

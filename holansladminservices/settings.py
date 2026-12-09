@@ -692,6 +692,11 @@ SUPABASE_STORAGE_BUCKET = os.getenv(
     "crm-documents",
 )
 
+SUPABASE_PROFILE_PICTURE_BUCKET = os.getenv(
+    "SUPABASE_PROFILE_PICTURE_BUCKET",
+    "profile-pictures",
+)
+
 SUPABASE_STORAGE_REQUEST_TIMEOUT_SECONDS = int(
     os.getenv(
         "SUPABASE_STORAGE_REQUEST_TIMEOUT_SECONDS",

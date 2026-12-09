@@ -1269,7 +1269,6 @@ class CurrentUserStaffProfileSerializer(serializers.ModelSerializer):
     department = DepartmentSummarySerializer(read_only=True)
 
     reports_to = ReportingStaffSummarySerializer(read_only=True)
-    profile_picture_url = serializers.SerializerMethodField()
 
     class Meta:
         model = StaffProfile
@@ -1289,14 +1288,7 @@ class CurrentUserStaffProfileSerializer(serializers.ModelSerializer):
             "nationality",
             "department",
             "reports_to",
-            "profile_picture_url",
-            "profile_picture_updated_at",
         )
-
-    def get_profile_picture_url(self, obj):
-        if not obj.profile_picture_storage_path:
-            return None
-        return "/account/me/profile-picture/"
 
 
 class SelfProfileUpdateSerializer(serializers.Serializer):
@@ -1320,8 +1312,10 @@ class SelfProfileUpdateSerializer(serializers.Serializer):
 class CurrentUserSerializer(serializers.ModelSerializer):
     roles = serializers.SerializerMethodField()
     permissions = serializers.SerializerMethodField()
-    profile = CurrentUserStaffProfileSerializer(read_only=True)
+    profile = serializers.SerializerMethodField()
     can_view_system_health = serializers.SerializerMethodField()
+    profile_picture_url = serializers.SerializerMethodField()
+    profile_picture_updated_at = serializers.DateTimeField(read_only=True)
 
     class Meta:
         model = User
@@ -1334,6 +1328,8 @@ class CurrentUserSerializer(serializers.ModelSerializer):
             "is_active",
             "is_staff",
             "is_superuser",
+            "profile_picture_url",
+            "profile_picture_updated_at",
             "roles",
             "permissions",
             "profile",
@@ -1342,6 +1338,18 @@ class CurrentUserSerializer(serializers.ModelSerializer):
 
     def get_can_view_system_health(self, obj):
         return can_view_system_health(obj)
+
+    def get_profile(self, obj):
+        try:
+            profile = obj.profile
+        except StaffProfile.DoesNotExist:
+            return None
+        return CurrentUserStaffProfileSerializer(profile).data
+
+    def get_profile_picture_url(self, obj):
+        if not obj.profile_picture_storage_path:
+            return None
+        return "/account/me/profile-picture/"
 
     def get_roles(self, obj):
         return list(obj.groups.values_list("name", flat=True))

@@ -113,8 +113,10 @@ serializer validation and service rules can impose additional restrictions.
   or account status. Changes are scoped to the authenticated user and audited.
 - Profile pictures accept JPEG, PNG or WebP uploads up to 5 MB. The submitted
   image must be valid and square; the server normalizes it to 512x512 WebP,
-  stores it in the configured private Supabase bucket and exposes it only through
-  the authenticated profile-picture endpoint. Non-image files are rejected.
+  stores it in the separate `SUPABASE_PROFILE_PICTURE_BUCKET` private Supabase
+  bucket and exposes it only through the authenticated profile-picture endpoint.
+  Non-image files are rejected. Profile pictures belong to `User`, so accounts
+  without a StaffProfile, including superusers, can use avatars.
 - GET /account/dashboard-overview/?range=week|month|quarter|year consolidates the
   Overview into one authenticated request. `cards.notifications` is always scoped
   to the current recipient. `cards.tasks` is included only for a currently active

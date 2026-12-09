@@ -57,9 +57,11 @@ field allowlist; disabled controls are not a security boundary.
 Users may upload, replace and remove their own profile picture. Accepted inputs are
 common image formats, including JPEG, PNG and WebP. Non-image files are rejected.
 
-The frontend provides a preview and a 1:1 crop/reposition/zoom interaction. The
-backend verifies the file content, applies the crop, removes unnecessary metadata,
-converts the final asset to WebP and stores it in private Supabase Storage. The
+The frontend provides a preview and a 1:1 crop/zoom interaction. The backend
+verifies the file content, applies the crop, removes unnecessary metadata,
+converts the final asset to WebP and stores it in a separate private
+`SUPABASE_PROFILE_PICTURE_BUCKET`, never the CRM document bucket. Picture metadata
+belongs to `User`, so users without a StaffProfile can upload an avatar. The
 protected picture is used by the profile page, dashboard avatar and avatar menu.
 
 The profile-picture API must enforce ownership, size/dimension limits, private

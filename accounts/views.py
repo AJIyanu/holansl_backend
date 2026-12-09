@@ -644,7 +644,7 @@ class SelfProfilePictureView(APIView):
     parser_classes = [MultiPartParser, FormParser]
 
     def get(self, request):
-        path = request.user.profile.profile_picture_storage_path
+        path = request.user.profile_picture_storage_path
         if not path:
             return Response(status=status.HTTP_404_NOT_FOUND)
         try:
@@ -661,17 +661,17 @@ class SelfProfilePictureView(APIView):
     @transaction.atomic
     def post(self, request):
         processed, size_bytes = process_profile_picture(request.FILES.get("file"))
-        profile = request.user.profile
-        old_path = profile.profile_picture_storage_path
+        user = request.user
+        old_path = user.profile_picture_storage_path
         new_path = upload_profile_picture(
-            user=request.user,
+            user=user,
             file_object=processed,
             size_bytes=size_bytes,
         )
-        profile.profile_picture_storage_path = new_path
-        profile.profile_picture_mime_type = "image/webp"
-        profile.profile_picture_updated_at = timezone.now()
-        profile.save(
+        user.profile_picture_storage_path = new_path
+        user.profile_picture_mime_type = "image/webp"
+        user.profile_picture_updated_at = timezone.now()
+        user.save(
             update_fields=[
                 "profile_picture_storage_path",
                 "profile_picture_mime_type",
@@ -693,14 +693,14 @@ class SelfProfilePictureView(APIView):
 
     @transaction.atomic
     def delete(self, request):
-        profile = request.user.profile
-        old_path = profile.profile_picture_storage_path
+        user = request.user
+        old_path = user.profile_picture_storage_path
         if old_path:
             delete_profile_picture(old_path)
-            profile.profile_picture_storage_path = ""
-            profile.profile_picture_mime_type = ""
-            profile.profile_picture_updated_at = None
-            profile.save(
+            user.profile_picture_storage_path = ""
+            user.profile_picture_mime_type = ""
+            user.profile_picture_updated_at = None
+            user.save(
                 update_fields=[
                     "profile_picture_storage_path",
                     "profile_picture_mime_type",

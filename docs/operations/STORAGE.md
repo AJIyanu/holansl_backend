@@ -5,6 +5,12 @@ environment override remains supported. SUPABASE_STORAGE_URL, SUPABASE_STORAGE_S
 (legacy SUPABASE_STORAGE_SERVICE_ROLE_KEY alias), SUPABASE_STORAGE_BUCKET and timeout
 settings configure the existing HTTP adapter; no new dependency is required.
 
+Profile pictures use the separate `SUPABASE_PROFILE_PICTURE_BUCKET` setting,
+defaulting to `profile-pictures`. This bucket must also be private and permit the
+normalized `image/webp` profile-picture MIME type. Profile-picture objects are
+stored under `users/{user-id}/profile-picture/` and never use the CRM document
+bucket.
+
 The configured bucket was read-only checked on 2026-09-03: accessible and private.
 No production file was uploaded, downloaded or deleted as part of that check.
 Future configuration changes require revalidation; this is not ongoing monitoring.

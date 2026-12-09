@@ -74,9 +74,34 @@ class SelfProfileApiTests(TestCase):
         )
 
         self.assertEqual(response.status_code, 200)
-        self.profile.refresh_from_db()
-        self.assertEqual(self.profile.profile_picture_storage_path, "profile/avatar.webp")
-        self.assertEqual(response.data["profile"]["profile_picture_url"], "/account/me/profile-picture/")
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.profile_picture_storage_path, "profile/avatar.webp")
+        self.assertEqual(response.data["profile_picture_url"], "/account/me/profile-picture/")
         upload_picture.assert_called_once()
         delete_picture.assert_not_called()
 
+    @patch("accounts.views.upload_profile_picture", return_value="profile/avatar.webp")
+    def test_picture_upload_supports_user_without_staff_profile(self, upload_picture):
+        self.profile.delete()
+        user = User.objects.create_user(
+            username="profileless-user",
+            email="profileless-user@holansl.com",
+            password="StrongPassword123!",
+        )
+        self.client.force_authenticate(user)
+        image = Image.new("RGB", (200, 200), "green")
+        stream = BytesIO()
+        image.save(stream, format="PNG")
+        upload = SimpleUploadedFile(
+            "profile.png", stream.getvalue(), content_type="image/png"
+        )
+
+        response = self.client.post(
+            "/account/me/profile-picture/", {"file": upload}, format="multipart"
+        )
+
+        self.assertEqual(response.status_code, 200)
+        user.refresh_from_db()
+        self.assertEqual(user.profile_picture_storage_path, "profile/avatar.webp")
+        self.assertIsNone(response.data["profile"])
+        upload_picture.assert_called_once()

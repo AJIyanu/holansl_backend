@@ -25,7 +25,7 @@ from .base import (
 class SupabaseDocumentStorage(DocumentStorageBackend):
     """Store CRM documents inside a private Supabase Storage bucket."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, bucket: str | None = None) -> None:
         """
         Initialise Supabase Storage configuration.
 
@@ -45,10 +45,9 @@ class SupabaseDocumentStorage(DocumentStorageBackend):
             "",
         ).strip()
 
-        self.bucket = getattr(
-            settings,
-            "SUPABASE_STORAGE_BUCKET",
-            "",
+        self.bucket = (
+            bucket
+            or getattr(settings, "SUPABASE_STORAGE_BUCKET", "")
         ).strip()
 
         self.timeout = getattr(
@@ -134,6 +133,7 @@ class SupabaseDocumentStorage(DocumentStorageBackend):
         mime_type: str,
         size_bytes: int,
         file_object: BinaryIO,
+        path_prefix: str | None = None,
     ) -> StoredDocument:
         """
         Upload a file to the configured private bucket.
@@ -155,7 +155,11 @@ class SupabaseDocumentStorage(DocumentStorageBackend):
         """
 
         self.check_configuration()
-        object_path = f"parties/{party_id}/{category}/{document_id}/{filename}"
+        object_path = (
+            f"{path_prefix.rstrip('/')}/{filename}"
+            if path_prefix
+            else f"parties/{party_id}/{category}/{document_id}/{filename}"
+        )
 
         file_object.seek(0)
 

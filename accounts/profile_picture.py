@@ -5,11 +5,12 @@ from __future__ import annotations
 from io import BytesIO
 from uuid import uuid4
 
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.utils import timezone
 from PIL import Image, ImageOps, UnidentifiedImageError
 
-from crm.storage import get_document_storage
+from crm.storage.supabase import SupabaseDocumentStorage
 MAX_PROFILE_PICTURE_BYTES = 5 * 1024 * 1024
 MAX_PROFILE_PICTURE_PIXELS = 25_000_000
 PROFILE_PICTURE_SIZE = (512, 512)
@@ -52,7 +53,9 @@ def process_profile_picture(uploaded_file) -> tuple[BytesIO, int]:
 
 
 def upload_profile_picture(*, user, file_object: BytesIO, size_bytes: int) -> str:
-    storage = get_document_storage("supabase")
+    storage = SupabaseDocumentStorage(
+        bucket=settings.SUPABASE_PROFILE_PICTURE_BUCKET,
+    )
     stored = storage.upload(
         document_id=user.id,
         party_id=user.id,
@@ -61,20 +64,21 @@ def upload_profile_picture(*, user, file_object: BytesIO, size_bytes: int) -> st
         mime_type="image/webp",
         size_bytes=size_bytes,
         file_object=file_object,
+        path_prefix=f"users/{user.id}/profile-picture",
     )
     return stored.storage_path
 
 
 def delete_profile_picture(storage_path: str) -> None:
     if storage_path:
-        get_document_storage("supabase").delete(
+        SupabaseDocumentStorage(bucket=settings.SUPABASE_PROFILE_PICTURE_BUCKET).delete(
             external_file_id=storage_path,
             storage_path=storage_path,
         )
 
 
 def read_profile_picture(storage_path: str):
-    return get_document_storage("supabase").download(
+    return SupabaseDocumentStorage(bucket=settings.SUPABASE_PROFILE_PICTURE_BUCKET).download(
         external_file_id=storage_path,
         storage_path=storage_path,
         filename="avatar.webp",
