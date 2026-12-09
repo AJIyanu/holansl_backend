@@ -253,3 +253,18 @@ folder includes a unique suffix so identical references and replacement uploads
 can coexist during the update. Existing files use their recorded storage paths.
 Sales Invoice PDFs are generated from saved revisions and use the invoice
 reference as the filename.
+
+To backfill legacy Supabase paths, run the management command from the backend
+using the environment configured for the target database and private bucket:
+
+```sh
+python manage.py rename_procurement_documents
+python manage.py rename_procurement_documents --apply
+```
+
+The first command previews the old and new paths. The second verifies each copy,
+updates the database links (including quotation revisions), and removes the
+original after commit. It leaves conflicting destinations intact and can reuse
+a byte-identical destination on retry. A failed original deletion is reported
+with its path for cleanup after verifying the database points to the new copy.
+Removed documents and files recorded under other providers are excluded.
