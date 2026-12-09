@@ -17,7 +17,7 @@ from crm.models import Party, PartyRole
 from crm.storage.base import DownloadedDocument, StoredDocument
 from accounts.models import Department, StaffProfile
 from . import analytics
-from .models import ItemActivity, ItemRequest, RequestedItem
+from .models import ItemActivity, ItemRequest, PurchaseOrder, RequestedItem
 
 
 class ProcurementItemRequestTests(APITestCase):
@@ -199,25 +199,45 @@ class ProcurementItemRequestTests(APITestCase):
         created = self.client.post(
             reverse("item-request-list"), self.request_payload(), format="json"
         )
-        response = self.client.post(
-            reverse("supplier-quote-list"),
-            {
-                "supplier": str(self.supplier.pk),
-                "received_via": "EMAIL",
-                "quotation_date": "2026-11-13",
-                "expires_on": "",
-                "items": json.dumps(
-                    [
-                        {"item": row["id"], "quantity": "1", "unit_price": "25000"}
-                        for row in created.data["items"]
-                    ]
-                ),
-            },
-            format="multipart",
-        )
+        payload = {
+            "supplier": str(self.supplier.pk),
+            "supplier_reference": "SQ/2026/44",
+            "received_via": "EMAIL",
+            "quotation_date": "2026-11-13",
+            "expires_on": "",
+            "items": json.dumps(
+                [
+                    {"item": row["id"], "quantity": "1", "unit_price": "25000"}
+                    for row in created.data["items"]
+                ]
+            ),
+            "attachment": picture_file("unreadable.png"),
+        }
+        storage = FakePictureStorage()
+        with patch("procurement.services.get_document_storage", return_value=storage):
+            response = self.client.post(
+                reverse("supplier-quote-list"), payload, format="multipart"
+            )
+            self.assertEqual(
+                response.status_code, status.HTTP_201_CREATED, response.data
+            )
+            original = storage.path
+            payload["attachment"] = picture_file("replacement.png")
+            replaced = self.client.patch(
+                reverse("supplier-quote-detail", args=[response.data["id"]]),
+                payload,
+                format="multipart",
+            )
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
         self.assertEqual(len(response.data["items"]), 2)
         self.assertIsNone(response.data["expires_on"])
+        expected = f"{self.supplier.display_name} - SQ-2026-44.png"
+        self.assertEqual(response.data["attachment_filename"], expected)
+        self.assertEqual(replaced.status_code, status.HTTP_200_OK, replaced.data)
+        self.assertEqual(replaced.data["attachment_filename"], expected)
+        self.assertEqual(storage.deleted, [original])
+        self.assertNotEqual(storage.path, original)
+        self.assertTrue(storage.path.endswith(f"/{expected}"))
 
     def test_client_quotation_accepts_other_clients_items_without_discount(self):
         created = self.client.post(
@@ -883,6 +903,41 @@ class ProcurementItemRequestTests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn("5 MB", str(response.data))
 
+    def test_po_attachment_uses_party_and_internal_reference(self):
+        created = self.client.post(
+            reverse("item-request-list"), self.request_payload(), format="json"
+        )
+        with patch(
+            "procurement.services.get_document_storage",
+            return_value=FakePictureStorage(),
+        ):
+            response = self.client.post(
+                reverse("purchase-order-list"),
+                {
+                    "client": str(self.crm_client.pk),
+                    "client_reference": "CLIENT-PO-44",
+                    "items": json.dumps(
+                        [{"item": created.data["items"][0]["id"], "quantity": "1"}]
+                    ),
+                    "attachment": picture_file("unreadable.png"),
+                },
+                format="multipart",
+            )
+            self.assertEqual(
+                response.status_code, status.HTTP_201_CREATED, response.data
+            )
+            stem = f"{self.crm_client.display_name} - {response.data['reference']}"
+            self.assertEqual(response.data["attachment_filename"], f"{stem}.png")
+            download = self.client.get(
+                reverse("purchase-order-attachment", args=[response.data["id"]])
+            )
+        self.assertEqual(download.status_code, status.HTTP_200_OK)
+        self.assertIn(f"{stem}.png", download["Content-Disposition"])
+        self.assertEqual(
+            PurchaseOrder.objects.get(pk=response.data["id"]).attachment_storage_path,
+            f"PROCUREMENT/PURCHASE_ORDERS/{stem}/{stem}.png",
+        )
+
     def test_po_reason_is_optional_and_purchase_item_status_is_recorded(self):
         created = self.client.post(
             reverse("item-request-list"), self.request_payload(), format="json"
@@ -1276,7 +1331,9 @@ class FakePictureStorage:
         file_object = kwargs.get("file_object")
         if file_object:
             self.content = file_object.read()
-        path = f"fake/{document_id}/{filename}"
+        prefix = kwargs.get("path_prefix") or f"fake/{document_id}"
+        path = f"{prefix}/{filename}"
+        self.path = path
         return StoredDocument(
             provider="supabase", external_file_id=path, storage_path=path
         )

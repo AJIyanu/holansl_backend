@@ -536,6 +536,45 @@ def _line_measurement(
     return f"{result}, line total {symbol}{total:,.2f}"
 
 
+ATTACHMENT_EXTENSIONS = {
+    "application/pdf": ".pdf",
+    "image/jpeg": ".jpg",
+    "image/png": ".png",
+    "image/webp": ".webp",
+}
+
+
+def _attachment_name(party_name, reference, mime_type):
+    def safe_part(value, fallback):
+        value = value.replace("/", "-").replace("\\", "-").strip(" .")
+        return sanitize_document_filename(value or fallback)[:100].rstrip(" .")
+
+    party = safe_part(party_name, "Party")
+    reference = safe_part(reference, "Reference")
+    return f"{party} - {reference}{ATTACHMENT_EXTENSIONS[mime_type]}"
+
+
+def _upload_supplier_quote_attachment(quote, attachment):
+    mime_type = (attachment.content_type or "").lower()
+    reference = quote.supplier_reference.strip() or (
+        f"Supplier Quote {quote.quotation_date.isoformat()}"
+    )
+    filename = _attachment_name(quote.supplier_name, reference, mime_type)
+    stem = filename.removesuffix(ATTACHMENT_EXTENSIONS[mime_type])
+    # Replacements need a fresh object path even when the display name is the same.
+    stored = get_document_storage("supabase").upload(
+        document_id=quote.id,
+        party_id=quote.supplier_id,
+        category="PROCUREMENT/SUPPLIER_QUOTES",
+        path_prefix=f"PROCUREMENT/SUPPLIER_QUOTES/{stem} - {uuid.uuid4().hex}",
+        filename=filename,
+        mime_type=mime_type,
+        size_bytes=attachment.size,
+        file_object=attachment.file,
+    )
+    return stored, filename
+
+
 def _validate_quote_attachment(upload):
     if not upload:
         return
@@ -543,12 +582,7 @@ def _validate_quote_attachment(upload):
         raise ValidationError(
             {"attachment": "Quotation attachments must be 10 MB or smaller."}
         )
-    if (upload.content_type or "").lower() not in {
-        "application/pdf",
-        "image/jpeg",
-        "image/png",
-        "image/webp",
-    }:
+    if (upload.content_type or "").lower() not in ATTACHMENT_EXTENSIONS:
         raise ValidationError(
             {"attachment": "Upload a PDF, JPEG, PNG or WebP quotation."}
         )
@@ -600,18 +634,8 @@ def create_supplier_quote(user, data, attachment=None):
             metadata={"quote_id": str(quote.id), "supplier": supplier.display_name},
         )
     if attachment:
-        filename = sanitize_document_filename(attachment.name)
         checksum = calculate_document_checksum(attachment)
-        attachment.seek(0)
-        stored = get_document_storage("supabase").upload(
-            document_id=quote.id,
-            party_id=supplier.id,
-            category=f"PROCUREMENT/SUPPLIER_QUOTES/{quote.id}",
-            filename=filename,
-            mime_type=(attachment.content_type or "").lower(),
-            size_bytes=attachment.size,
-            file_object=attachment.file,
-        )
+        stored, filename = _upload_supplier_quote_attachment(quote, attachment)
         quote.attachment_filename = filename
         quote.attachment_mime_type = (attachment.content_type or "").lower()
         quote.attachment_size_bytes = attachment.size
@@ -745,18 +769,8 @@ def edit_supplier_quote(user, quote, data, attachment=None):
             quote.attachment_external_file_id,
             quote.attachment_storage_path,
         )
-        filename = sanitize_document_filename(attachment.name)
         checksum = calculate_document_checksum(attachment)
-        attachment.seek(0)
-        stored = get_document_storage("supabase").upload(
-            document_id=quote.id,
-            party_id=supplier.id,
-            category=f"PROCUREMENT/SUPPLIER_QUOTES/{quote.id}",
-            filename=filename,
-            mime_type=(attachment.content_type or "").lower(),
-            size_bytes=attachment.size,
-            file_object=attachment.file,
-        )
+        stored, filename = _upload_supplier_quote_attachment(quote, attachment)
         quote.attachment_filename = filename
         quote.attachment_mime_type = (attachment.content_type or "").lower()
         quote.attachment_size_bytes = attachment.size
@@ -1068,7 +1082,8 @@ def issue_client_quotation(user, quote):
     stored = get_document_storage("supabase").upload(
         document_id=quote.id,
         party_id=quote.client_id,
-        category=f"PROCUREMENT/CLIENT_QUOTATIONS/{quote.reference}",
+        category="PROCUREMENT/CLIENT_QUOTATIONS",
+        path_prefix=f"PROCUREMENT/CLIENT_QUOTATIONS/{quote.reference}",
         filename=filename,
         mime_type="application/pdf",
         size_bytes=len(pdf),
@@ -1302,25 +1317,27 @@ def _activity(user, item, code, title, description, source, source_id, metadata=
     )
 
 
-def _upload_business_attachment(file, *, document_id, party_id, category):
-    if not file:
-        return None
-    allowed = {"application/pdf", "image/jpeg", "image/png", "image/webp"}
-    if file.content_type not in allowed or file.size > 5 * 1024 * 1024:
+def _upload_purchase_order_attachment(po, file):
+    if file.content_type not in ATTACHMENT_EXTENSIONS or file.size > 5 * 1024 * 1024:
         raise ValidationError(
             {"attachment": "Upload a PDF, JPEG, PNG or WebP file up to 5 MB."}
         )
-    safe = sanitize_document_filename(file.name)
+    filename = _attachment_name(
+        po.client_name, po.reference or po.client_reference, file.content_type
+    )
+    stem = filename.removesuffix(ATTACHMENT_EXTENSIONS[file.content_type])
     file.seek(0)
-    return get_document_storage("supabase").upload(
-        document_id=document_id,
-        party_id=party_id,
-        category=category,
-        filename=safe,
+    stored = get_document_storage("supabase").upload(
+        document_id=po.id,
+        party_id=po.client_id,
+        category="PROCUREMENT/PURCHASE_ORDERS",
+        path_prefix=f"PROCUREMENT/PURCHASE_ORDERS/{stem}",
+        filename=filename,
         mime_type=file.content_type,
         size_bytes=file.size,
         file_object=file,
     )
+    return stored, filename
 
 
 @transaction.atomic
@@ -1341,15 +1358,10 @@ def create_purchase_order(user, data, attachment=None):
         created_by=user,
         created_by_name=name,
     )
-    checksum = calculate_document_checksum(attachment) if attachment else ""
-    stored = _upload_business_attachment(
-        attachment,
-        document_id=po.id,
-        party_id=po.client_id,
-        category=f"PROCUREMENT/PURCHASE_ORDERS/{po.reference}",
-    )
-    if stored:
-        po.attachment_filename = sanitize_document_filename(attachment.name)
+    if attachment:
+        checksum = calculate_document_checksum(attachment)
+        stored, filename = _upload_purchase_order_attachment(po, attachment)
+        po.attachment_filename = filename
         po.attachment_mime_type = attachment.content_type
         po.attachment_size_bytes = attachment.size
         po.attachment_checksum = checksum
@@ -1613,7 +1625,8 @@ def create_waybill(user, data):
     stored = get_document_storage("supabase").upload(
         document_id=waybill.id,
         party_id=waybill.client_id,
-        category=f"PROCUREMENT/WAYBILLS/{waybill.reference}",
+        category="PROCUREMENT/WAYBILLS",
+        path_prefix=f"PROCUREMENT/WAYBILLS/{waybill.reference}",
         filename=filename,
         mime_type="application/pdf",
         size_bytes=len(pdf),

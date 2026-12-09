@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from io import BytesIO
-from uuid import uuid4
+import re
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
@@ -14,6 +14,7 @@ from crm.storage.supabase import SupabaseDocumentStorage
 MAX_PROFILE_PICTURE_BYTES = 5 * 1024 * 1024
 MAX_PROFILE_PICTURE_PIXELS = 25_000_000
 PROFILE_PICTURE_SIZE = (512, 512)
+PROFILE_PICTURE_FILENAME = "avatar.webp"
 ALLOWED_PROFILE_PICTURE_MIME_TYPES = {
     "image/jpeg",
     "image/png",
@@ -60,13 +61,36 @@ def upload_profile_picture(*, user, file_object: BytesIO, size_bytes: int) -> st
         document_id=user.id,
         party_id=user.id,
         category="profile-pictures",
-        filename=f"avatar-{uuid4().hex}.webp",
+        filename=PROFILE_PICTURE_FILENAME,
         mime_type="image/webp",
         size_bytes=size_bytes,
         file_object=file_object,
-        path_prefix=f"users/{user.id}/profile-picture",
+        path_prefix=profile_picture_path_prefix(user),
+        upsert=True,
     )
     return stored.storage_path
+
+
+def profile_picture_path_prefix(user) -> str:
+    """Return the readable, user-owned storage prefix for a profile picture."""
+
+    username = re.sub(r"[^A-Za-z0-9._-]+", "-", user.username).strip(".-")
+    return f"users/{username or 'user'}/profile-picture"
+
+
+def profile_picture_path_for_user(user) -> str:
+    return f"{profile_picture_path_prefix(user)}/{PROFILE_PICTURE_FILENAME}"
+
+
+def is_profile_picture_path_owned(user, storage_path: str) -> bool:
+    """Accept the current path and the previous UUID path for this user only."""
+
+    current_path = profile_picture_path_for_user(user)
+    legacy_prefix = f"users/{user.id}/profile-picture/"
+    return storage_path == current_path or (
+        storage_path.startswith(legacy_prefix)
+        and storage_path.count("/") == legacy_prefix.count("/")
+    )
 
 
 def delete_profile_picture(storage_path: str) -> None:

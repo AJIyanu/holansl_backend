@@ -65,6 +65,7 @@ from .token_services import LogoutTokenError, revoke_token_pair
 from .utils import create_audit_log
 from .profile_picture import (
     delete_profile_picture,
+    is_profile_picture_path_owned,
     process_profile_picture,
     read_profile_picture,
     upload_profile_picture,
@@ -647,6 +648,8 @@ class SelfProfilePictureView(APIView):
         path = request.user.profile_picture_storage_path
         if not path:
             return Response(status=status.HTTP_404_NOT_FOUND)
+        if not is_profile_picture_path_owned(request.user, path):
+            return Response(status=status.HTTP_404_NOT_FOUND)
         try:
             downloaded = read_profile_picture(path)
         except Exception:
@@ -678,7 +681,10 @@ class SelfProfilePictureView(APIView):
                 "profile_picture_updated_at",
             ]
         )
-        if old_path and old_path != new_path:
+        if old_path and old_path != new_path and is_profile_picture_path_owned(
+            user,
+            old_path,
+        ):
             delete_profile_picture(old_path)
         create_audit_log(
             user=request.user,

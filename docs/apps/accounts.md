@@ -115,6 +115,8 @@ serializer validation and service rules can impose additional restrictions.
   image must be valid and square; the server normalizes it to 512x512 WebP,
   stores it in the separate `SUPABASE_PROFILE_PICTURE_BUCKET` private Supabase
   bucket and exposes it only through the authenticated profile-picture endpoint.
+  Objects use one normalized username-based `avatar.webp` path per user and are
+  replaced with an upsert rather than accumulating multiple current avatars.
   Non-image files are rejected. Profile pictures belong to `User`, so accounts
   without a StaffProfile, including superusers, can use avatars.
 - GET /account/dashboard-overview/?range=week|month|quarter|year consolidates the

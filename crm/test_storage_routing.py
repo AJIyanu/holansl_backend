@@ -94,6 +94,24 @@ class StorageRoutingTests(SimpleTestCase):
         self.assertEqual(post.call_args.kwargs["headers"]["x-upsert"], "false")
         self.assertFalse(post.call_args.kwargs["allow_redirects"])
 
+    @patch("crm.storage.supabase.requests.get")
+    @patch("crm.storage.supabase.requests.post")
+    def test_profile_style_upload_can_upsert_fixed_object(self, post, get):
+        get.return_value = Mock(ok=True, json=Mock(return_value={"public": False}))
+        post.return_value = Mock(status_code=200)
+        SupabaseDocumentStorage().upload(
+            document_id=uuid4(),
+            party_id=uuid4(),
+            category="profile-pictures",
+            filename="avatar.webp",
+            mime_type="image/webp",
+            size_bytes=4,
+            file_object=BytesIO(b"data"),
+            path_prefix="users/profile-user/profile-picture",
+            upsert=True,
+        )
+        self.assertEqual(post.call_args.kwargs["headers"]["x-upsert"], "true")
+
     @patch(
         "crm.storage.supabase.requests.get",
         side_effect=requests.Timeout("secret-provider-detail"),

@@ -242,3 +242,14 @@ horizontal logo asset also used by the dashboard. Generated invoices and receipt
 use the same document header. PDF currency text uses the embedded DejaVu Sans
 font for `₦`; if that font or glyph is unavailable, NGN is rendered as the safe
 alphabetic fallback.
+
+New Client Quotation and Waybill PDFs are stored in private folders named for
+their document references. Client Quotation filenames include the revision
+number. Purchase Order and Supplier Quote attachment filenames use
+`<CRM party display name> - <reference>.<extension>`. Purchase Orders prefer the
+internal PO reference. Supplier Quotes use the supplier's reference and fall back
+to `Supplier Quote YYYY-MM-DD` when it is blank. The supplier quote storage
+folder includes a unique suffix so identical references and replacement uploads
+can coexist during the update. Existing files use their recorded storage paths.
+Sales Invoice PDFs are generated from saved revisions and use the invoice
+reference as the filename.

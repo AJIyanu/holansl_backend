@@ -7,7 +7,7 @@ from PIL import Image
 from rest_framework.test import APIClient
 
 from .models import StaffProfile, User
-from .profile_picture import process_profile_picture
+from .profile_picture import profile_picture_path_for_user, process_profile_picture
 
 
 class SelfProfileApiTests(TestCase):
@@ -57,7 +57,10 @@ class SelfProfileApiTests(TestCase):
         with self.assertRaisesMessage(Exception, "Crop the image to a square"):
             process_profile_picture(upload)
 
-    @patch("accounts.views.upload_profile_picture", return_value="profile/avatar.webp")
+    @patch(
+        "accounts.views.upload_profile_picture",
+        side_effect=lambda **kwargs: profile_picture_path_for_user(kwargs["user"]),
+    )
     @patch("accounts.views.delete_profile_picture")
     def test_picture_upload_updates_profile_and_returns_webp_reference(
         self, delete_picture, upload_picture
@@ -75,12 +78,18 @@ class SelfProfileApiTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.user.refresh_from_db()
-        self.assertEqual(self.user.profile_picture_storage_path, "profile/avatar.webp")
+        self.assertEqual(
+            self.user.profile_picture_storage_path,
+            "users/profile-user/profile-picture/avatar.webp",
+        )
         self.assertEqual(response.data["profile_picture_url"], "/account/me/profile-picture/")
         upload_picture.assert_called_once()
         delete_picture.assert_not_called()
 
-    @patch("accounts.views.upload_profile_picture", return_value="profile/avatar.webp")
+    @patch(
+        "accounts.views.upload_profile_picture",
+        side_effect=lambda **kwargs: profile_picture_path_for_user(kwargs["user"]),
+    )
     def test_picture_upload_supports_user_without_staff_profile(self, upload_picture):
         self.profile.delete()
         user = User.objects.create_user(
@@ -102,6 +111,21 @@ class SelfProfileApiTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         user.refresh_from_db()
-        self.assertEqual(user.profile_picture_storage_path, "profile/avatar.webp")
+        self.assertEqual(
+            user.profile_picture_storage_path,
+            "users/profileless-user/profile-picture/avatar.webp",
+        )
         self.assertIsNone(response.data["profile"])
         upload_picture.assert_called_once()
+
+    @patch("accounts.views.read_profile_picture")
+    def test_picture_download_rejects_path_owned_by_another_user(self, read_picture):
+        self.user.profile_picture_storage_path = (
+            "users/another-user/profile-picture/avatar.webp"
+        )
+        self.user.save(update_fields=["profile_picture_storage_path"])
+
+        response = self.client.get("/account/me/profile-picture/")
+
+        self.assertEqual(response.status_code, 404)
+        read_picture.assert_not_called()

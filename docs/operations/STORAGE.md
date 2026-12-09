@@ -8,8 +8,10 @@ settings configure the existing HTTP adapter; no new dependency is required.
 Profile pictures use the separate `SUPABASE_PROFILE_PICTURE_BUCKET` setting,
 defaulting to `profile-pictures`. This bucket must also be private and permit the
 normalized `image/webp` profile-picture MIME type. Profile-picture objects are
-stored under `users/{user-id}/profile-picture/` and never use the CRM document
-bucket.
+stored under `users/{username}/profile-picture/avatar.webp` and never use the
+CRM document bucket. The fixed object name is upserted so each user has one
+current picture; the authenticated self-profile endpoint validates the stored
+path before reading or deleting it.
 
 The configured bucket was read-only checked on 2026-09-03: accessible and private.
 No production file was uploaded, downloaded or deleted as part of that check.

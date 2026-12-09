@@ -134,6 +134,7 @@ class SupabaseDocumentStorage(DocumentStorageBackend):
         size_bytes: int,
         file_object: BinaryIO,
         path_prefix: str | None = None,
+        upsert: bool = False,
     ) -> StoredDocument:
         """
         Upload a file to the configured private bucket.
@@ -170,7 +171,7 @@ class SupabaseDocumentStorage(DocumentStorageBackend):
                 **self._headers(
                     content_type=mime_type,
                 ),
-                "x-upsert": "false",
+                "x-upsert": "true" if upsert else "false",
                 "Content-Length": str(size_bytes),
             },
             data=file_object,

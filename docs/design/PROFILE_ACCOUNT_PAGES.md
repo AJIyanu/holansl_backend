@@ -66,7 +66,9 @@ protected picture is used by the profile page, dashboard avatar and avatar menu.
 
 The profile-picture API must enforce ownership, size/dimension limits, private
 storage access, safe replacement/deletion and audit events without logging file
-contents or storage credentials.
+contents or storage credentials. Store one readable, fixed `avatar.webp` object
+under the normalized username path and expose it only through the authenticated
+self-profile route; never accept a user ID or storage path from the client.
 
 ## Delivery checklist
 
