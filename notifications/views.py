@@ -1,9 +1,7 @@
 import hmac
 
 from django.conf import settings
-from django.db.models import Q
 from django.utils import timezone
-
 from django_filters.rest_framework import (
     DjangoFilterBackend,
 )
@@ -52,6 +50,7 @@ from .services.delivery import (
     process_due_deliveries,
     retry_delivery,
 )
+from .services.inbox import visible_inbox_for
 
 
 @extend_schema_view(
@@ -87,35 +86,7 @@ class NotificationInboxViewSet(viewsets.ReadOnlyModelViewSet):
     ordering = ["-created_at"]
 
     def get_queryset(self):
-        now = timezone.now()
-
-        return (
-            NotificationRecipient.objects.select_related(
-                "notification",
-                "notification__actor",
-                "notification__source_content_type",
-                "recipient",
-            )
-            .prefetch_related("deliveries")
-            .filter(
-                recipient=self.request.user,
-                deliveries__channel=(NotificationChannel.DASHBOARD),
-                deliveries__status__in=[
-                    DeliveryStatus.SENT,
-                    DeliveryStatus.DELIVERED,
-                    DeliveryStatus.READ,
-                ],
-            )
-            .filter(
-                Q(notification__scheduled_at__isnull=True)
-                | Q(notification__scheduled_at__lte=now)
-            )
-            .filter(
-                Q(notification__expires_at__isnull=True)
-                | Q(notification__expires_at__gt=now)
-            )
-            .distinct()
-        )
+        return visible_inbox_for(self.request.user)
 
     @action(
         detail=True,

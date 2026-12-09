@@ -1,0 +1,86 @@
+"""Profile-picture validation, WebP processing and private storage helpers."""
+
+from __future__ import annotations
+
+from io import BytesIO
+from uuid import uuid4
+
+from django.core.exceptions import ValidationError
+from django.utils import timezone
+from PIL import Image, ImageOps, UnidentifiedImageError
+
+from crm.storage import get_document_storage
+MAX_PROFILE_PICTURE_BYTES = 5 * 1024 * 1024
+MAX_PROFILE_PICTURE_PIXELS = 25_000_000
+PROFILE_PICTURE_SIZE = (512, 512)
+ALLOWED_PROFILE_PICTURE_MIME_TYPES = {
+    "image/jpeg",
+    "image/png",
+    "image/webp",
+}
+
+
+def process_profile_picture(uploaded_file) -> tuple[BytesIO, int]:
+    """Validate a square image and return a normalized WebP stream and size."""
+
+    if not uploaded_file or uploaded_file.size <= 0:
+        raise ValidationError({"file": "The profile picture is empty."})
+    if uploaded_file.size > MAX_PROFILE_PICTURE_BYTES:
+        raise ValidationError({"file": "The profile picture must be 5 MB or smaller."})
+    if uploaded_file.content_type not in ALLOWED_PROFILE_PICTURE_MIME_TYPES:
+        raise ValidationError({"file": "Upload a JPEG, PNG or WebP image."})
+
+    uploaded_file.seek(0)
+    try:
+        with Image.open(uploaded_file) as image:
+            image.verify()
+        uploaded_file.seek(0)
+        with Image.open(uploaded_file) as image:
+            if image.width * image.height > MAX_PROFILE_PICTURE_PIXELS:
+                raise ValidationError({"file": "The image dimensions are too large."})
+            if image.width != image.height:
+                raise ValidationError({"file": "Crop the image to a square before uploading."})
+            normalized = ImageOps.exif_transpose(image).convert("RGB")
+            normalized = normalized.resize(PROFILE_PICTURE_SIZE, Image.Resampling.LANCZOS)
+    except (UnidentifiedImageError, OSError):
+        raise ValidationError({"file": "The uploaded file is not a valid image."}) from None
+
+    output = BytesIO()
+    normalized.save(output, format="WEBP", quality=86, method=6)
+    output.seek(0)
+    return output, output.getbuffer().nbytes
+
+
+def upload_profile_picture(*, user, file_object: BytesIO, size_bytes: int) -> str:
+    storage = get_document_storage("supabase")
+    stored = storage.upload(
+        document_id=user.id,
+        party_id=user.id,
+        category="profile-pictures",
+        filename=f"avatar-{uuid4().hex}.webp",
+        mime_type="image/webp",
+        size_bytes=size_bytes,
+        file_object=file_object,
+    )
+    return stored.storage_path
+
+
+def delete_profile_picture(storage_path: str) -> None:
+    if storage_path:
+        get_document_storage("supabase").delete(
+            external_file_id=storage_path,
+            storage_path=storage_path,
+        )
+
+
+def read_profile_picture(storage_path: str):
+    return get_document_storage("supabase").download(
+        external_file_id=storage_path,
+        storage_path=storage_path,
+        filename="avatar.webp",
+        mime_type="image/webp",
+    )
+
+
+def picture_updated_at():
+    return timezone.now()

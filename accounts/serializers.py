@@ -1269,6 +1269,7 @@ class CurrentUserStaffProfileSerializer(serializers.ModelSerializer):
     department = DepartmentSummarySerializer(read_only=True)
 
     reports_to = ReportingStaffSummarySerializer(read_only=True)
+    profile_picture_url = serializers.SerializerMethodField()
 
     class Meta:
         model = StaffProfile
@@ -1288,7 +1289,32 @@ class CurrentUserStaffProfileSerializer(serializers.ModelSerializer):
             "nationality",
             "department",
             "reports_to",
+            "profile_picture_url",
+            "profile_picture_updated_at",
         )
+
+    def get_profile_picture_url(self, obj):
+        if not obj.profile_picture_storage_path:
+            return None
+        return "/account/me/profile-picture/"
+
+
+class SelfProfileUpdateSerializer(serializers.Serializer):
+    """Allow a user to update only their approved personal profile fields."""
+
+    first_name = serializers.CharField(required=False, max_length=150, allow_blank=True)
+    last_name = serializers.CharField(required=False, max_length=150, allow_blank=True)
+    middle_name = serializers.CharField(required=False, max_length=100, allow_blank=True)
+    phone_number = serializers.CharField(required=False, max_length=20)
+    address = serializers.CharField(required=False, max_length=255, allow_blank=True)
+    sex = serializers.ChoiceField(
+        required=False,
+        choices=StaffProfile.Sex.choices,
+        allow_blank=True,
+        allow_null=True,
+    )
+    date_of_birth = serializers.DateField(required=False, allow_null=True)
+    nationality = serializers.CharField(required=False, max_length=100, allow_blank=True)
 
 
 class CurrentUserSerializer(serializers.ModelSerializer):
@@ -1305,6 +1331,7 @@ class CurrentUserSerializer(serializers.ModelSerializer):
             "email",
             "first_name",
             "last_name",
+            "is_active",
             "is_staff",
             "is_superuser",
             "roles",

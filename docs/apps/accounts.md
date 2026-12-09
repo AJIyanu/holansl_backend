@@ -45,6 +45,9 @@ serializer validation and service rules can impose additional restrictions.
 | GET | `/account/login-activity/summary/` | `LoginActivityViewSet`: summary | IsAuthenticated, IsSecurityExecutive |
 | GET | `/account/login-activity/{id}/` | `LoginActivityViewSet`: retrieve | IsAuthenticated, CanViewAuditLogs |
 | GET | `/account/me/` | `CurrentUserView`: get | IsAuthenticated |
+| PATCH | `/account/me/profile/` | `SelfProfileUpdateView`: update approved personal fields | IsAuthenticated; current user only |
+| GET, POST, DELETE | `/account/me/profile-picture/` | `SelfProfilePictureView`: retrieve, replace or remove the current user's picture | IsAuthenticated; current user only |
+| GET | `/account/dashboard-overview/` | Permission-shaped dashboard cards and Procurement analytics | IsAuthenticated; each section has its own domain permission/scope |
 | POST | `/account/logout/` | `LogoutView`: revoke access and refresh JWTs | AllowAny; signed matching token pair required |
 | POST | `/account/password-reset/verify/` | `PasswordResetVerifyView`: post | AllowAny |
 | POST | `/account/password-reset/confirm/` | `PasswordResetConfirmView`: post | AllowAny |
@@ -104,6 +107,21 @@ serializer validation and service rules can impose additional restrictions.
   formatted permissions. UserSummarySerializer and StaffProfileReadSerializer
   define list/detail contracts; UserWriteSerializer and StaffProfileWriteSerializer
   define writes. Do not reuse read-only response fields as write payloads.
+- PATCH /account/me/profile/ accepts only first_name, last_name, middle_name,
+  phone_number, address, sex, date_of_birth and nationality. It never changes
+  username, email, employment, department, reporting manager, roles, permissions
+  or account status. Changes are scoped to the authenticated user and audited.
+- Profile pictures accept JPEG, PNG or WebP uploads up to 5 MB. The submitted
+  image must be valid and square; the server normalizes it to 512x512 WebP,
+  stores it in the configured private Supabase bucket and exposes it only through
+  the authenticated profile-picture endpoint. Non-image files are rejected.
+- GET /account/dashboard-overview/?range=week|month|quarter|year consolidates the
+  Overview into one authenticated request. `cards.notifications` is always scoped
+  to the current recipient. `cards.tasks` is included only for a currently active
+  staff profile and counts that user's non-archived active assignments.
+  `cards.approvals` requires `procurement.approve_invoicerequest`, and `analytics`
+  requires `procurement.view_itemtracker`. Unauthorized keys are omitted; an
+  included zero means the user is authorized but currently has no matching rows.
 - User/profile/department APIs require staff status and strict model permissions,
   including view permissions for reads. User/profile PUT and PATCH enforce the
   same rules; account status also requires change_user, role assignment change_role

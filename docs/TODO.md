@@ -37,6 +37,20 @@ See [notification documentation](apps/notifications.md) for configuration/operat
 - Unused frontend imports were removed separately; do not disable rules to hide
   remaining findings. Plan and approve behavioural fixes, then test and log them.
 
+## A03 — PROFILE AND ACCOUNT PAGES
+
+The approved roadmap for the dashboard avatar pages is maintained in
+[Profile and account pages](design/PROFILE_ACCOUNT_PAGES.md). The roadmap is a
+sequenced plan, not blanket approval for all pages. Each page still requires its
+own implementation, verification and development-log update.
+
+- [x] Profile page: self-service personal fields, administrator-managed locked
+  fields, profile-picture upload/crop/WebP/private storage and dashboard avatar use.
+- [ ] Account settings: own-session review/revocation and approved security flows.
+- [ ] Preferences: authenticated notification preferences and dashboard choices.
+- [ ] Notifications: full authenticated inbox and state actions.
+- [ ] Help and support: approved static guidance and support contact workflow.
+
 ## S01 — COMPLETE: ~~Supabase-default private document storage~~
 
 Implemented and verified 2026-09-03. Source defaults now match the existing

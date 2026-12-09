@@ -1,6 +1,8 @@
 from django.contrib.auth.models import Permission
 from django.db.models import Prefetch, Q
 from django.http import HttpResponse, JsonResponse
+from django.db import transaction
+from rest_framework.parsers import MultiPartParser, FormParser
 from django.utils import timezone
 from rest_framework import status, viewsets
 from rest_framework.decorators import action, api_view, permission_classes
@@ -55,11 +57,18 @@ from .serializers import (
     SessionTokenRefreshSerializer,
     StaffProfileReadSerializer,
     StaffProfileWriteSerializer,
+    SelfProfileUpdateSerializer,
     UserSummarySerializer,
     UserWriteSerializer,
 )
 from .token_services import LogoutTokenError, revoke_token_pair
 from .utils import create_audit_log
+from .profile_picture import (
+    delete_profile_picture,
+    process_profile_picture,
+    read_profile_picture,
+    upload_profile_picture,
+)
 
 
 class StaffMutationGuard:
@@ -596,6 +605,118 @@ class CurrentUserView(RetrieveAPIView):
 
     def get_object(self):
         return self.request.user
+
+
+class SelfProfileUpdateView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    @transaction.atomic
+    def patch(self, request):
+        serializer = SelfProfileUpdateSerializer(data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        values = serializer.validated_data
+        user = request.user
+        profile = user.profile
+        user_fields = {"first_name", "last_name"}
+        for field in user_fields & values.keys():
+            setattr(user, field, values[field])
+        if user_fields & values.keys():
+            user.save(update_fields=list(user_fields & values.keys()))
+        profile_fields = set(values) - user_fields
+        for field in profile_fields:
+            setattr(profile, field, values[field])
+        if profile_fields:
+            profile.save(update_fields=list(profile_fields))
+        create_audit_log(
+            user=user,
+            target_user=user,
+            event_category=AuditLog.EventCategory.SECURITY,
+            event_type=AuditLog.EventType.UPDATE,
+            status=AuditLog.EventStatus.SUCCESS,
+            request=request,
+            metadata={"source": "self_profile", "fields": sorted(values)},
+        )
+        return Response(CurrentUserSerializer(user).data)
+
+
+class SelfProfilePictureView(APIView):
+    permission_classes = [IsAuthenticated]
+    parser_classes = [MultiPartParser, FormParser]
+
+    def get(self, request):
+        path = request.user.profile.profile_picture_storage_path
+        if not path:
+            return Response(status=status.HTTP_404_NOT_FOUND)
+        try:
+            downloaded = read_profile_picture(path)
+        except Exception:
+            return Response(
+                {"detail": "The profile picture is temporarily unavailable."},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+        response = HttpResponse(downloaded.file_object, content_type="image/webp")
+        response["Cache-Control"] = "private, max-age=300"
+        return response
+
+    @transaction.atomic
+    def post(self, request):
+        processed, size_bytes = process_profile_picture(request.FILES.get("file"))
+        profile = request.user.profile
+        old_path = profile.profile_picture_storage_path
+        new_path = upload_profile_picture(
+            user=request.user,
+            file_object=processed,
+            size_bytes=size_bytes,
+        )
+        profile.profile_picture_storage_path = new_path
+        profile.profile_picture_mime_type = "image/webp"
+        profile.profile_picture_updated_at = timezone.now()
+        profile.save(
+            update_fields=[
+                "profile_picture_storage_path",
+                "profile_picture_mime_type",
+                "profile_picture_updated_at",
+            ]
+        )
+        if old_path and old_path != new_path:
+            delete_profile_picture(old_path)
+        create_audit_log(
+            user=request.user,
+            target_user=request.user,
+            event_category=AuditLog.EventCategory.SECURITY,
+            event_type=AuditLog.EventType.UPDATE,
+            status=AuditLog.EventStatus.SUCCESS,
+            request=request,
+            metadata={"source": "self_profile_picture", "action": "upload"},
+        )
+        return Response(CurrentUserSerializer(request.user).data, status=status.HTTP_200_OK)
+
+    @transaction.atomic
+    def delete(self, request):
+        profile = request.user.profile
+        old_path = profile.profile_picture_storage_path
+        if old_path:
+            delete_profile_picture(old_path)
+            profile.profile_picture_storage_path = ""
+            profile.profile_picture_mime_type = ""
+            profile.profile_picture_updated_at = None
+            profile.save(
+                update_fields=[
+                    "profile_picture_storage_path",
+                    "profile_picture_mime_type",
+                    "profile_picture_updated_at",
+                ]
+            )
+        create_audit_log(
+            user=request.user,
+            target_user=request.user,
+            event_category=AuditLog.EventCategory.SECURITY,
+            event_type=AuditLog.EventType.UPDATE,
+            status=AuditLog.EventStatus.SUCCESS,
+            request=request,
+            metadata={"source": "self_profile_picture", "action": "delete"},
+        )
+        return Response(CurrentUserSerializer(request.user).data)
 
 
 class AuditLogViewSet(viewsets.ReadOnlyModelViewSet):

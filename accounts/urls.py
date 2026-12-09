@@ -1,10 +1,13 @@
 from django.urls import path, include
 from rest_framework.routers import DefaultRouter
 from .system_health import SystemHealthView
+from .dashboard import DashboardOverviewView
 from .views import (
     AuditLogViewSet,
     AuthenticationSessionViewSet,
     CurrentUserView,
+    SelfProfilePictureView,
+    SelfProfileUpdateView,
     DepartmentLeadershipViewSet,
     DepartmentViewSet,
     EmailMFAVerifyView,
@@ -51,9 +54,20 @@ router.register(
 
 # The API URLs are now determined automatically by the router.
 urlpatterns = [
+    path(
+        "dashboard-overview/",
+        DashboardOverviewView.as_view(),
+        name="dashboard-overview",
+    ),
     path("system-health/", SystemHealthView.as_view(), name="system-health"),
     path("", include(router.urls)),
     path("me/", CurrentUserView.as_view(), name="current-user"),
+    path("me/profile/", SelfProfileUpdateView.as_view(), name="self-profile"),
+    path(
+        "me/profile-picture/",
+        SelfProfilePictureView.as_view(),
+        name="self-profile-picture",
+    ),
     path("logout/", LogoutView.as_view(), name="logout"),
     path("mfa/verify/", EmailMFAVerifyView.as_view(), name="email-mfa-verify"),
     path("mfa/resend/", EmailMFAResendView.as_view(), name="email-mfa-resend"),
