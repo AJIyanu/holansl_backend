@@ -269,7 +269,8 @@ class InvoiceRequestSerializer(serializers.ModelSerializer):
             "decided_at",
             "decided_by_name",
             "invoice_id",
-            "invoice_reference", "invoice_version",
+            "invoice_reference",
+            "invoice_version",
             "created_by_name",
             "created_at",
             "updated_at",
@@ -363,6 +364,10 @@ class SupplierQuoteItemSerializer(serializers.ModelSerializer):
     subtotal = serializers.SerializerMethodField()
     tax_amount = serializers.SerializerMethodField()
     total = serializers.SerializerMethodField()
+    images = serializers.SerializerMethodField()
+
+    def get_images(self, obj):
+        return SupplierQuoteItemImageSerializer(obj.images.all(), many=True).data
 
     def get_subtotal(self, obj):
         return obj.quantity * obj.unit_price
@@ -392,15 +397,45 @@ class SupplierQuoteItemSerializer(serializers.ModelSerializer):
             "subtotal",
             "tax_amount",
             "total",
+            "images",
+        ]
+
+
+class SupplierQuoteItemImageSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = m.SupplierQuoteItemImage
+        fields = [
+            "id",
+            "filename",
+            "mime_type",
+            "size_bytes",
+            "caption",
+            "position",
+            "created_by_name",
+            "created_at",
         ]
 
 
 class SupplierQuoteSerializer(serializers.ModelSerializer):
     items = SupplierQuoteItemSerializer(many=True, read_only=True)
     has_attachment = serializers.SerializerMethodField()
+    supplier_contacts = serializers.SerializerMethodField()
 
     def get_has_attachment(self, obj):
         return bool(obj.attachment_external_file_id)
+
+    def get_supplier_contacts(self, obj):
+        return [
+            {
+                "id": str(contact.id),
+                "method_type": contact.method_type,
+                "label": contact.label,
+                "value": contact.value,
+                "is_primary": contact.is_primary,
+            }
+            for contact in obj.supplier.contact_methods.all()
+            if contact.is_active
+        ]
 
     class Meta:
         model = m.SupplierQuote
@@ -416,7 +451,10 @@ class SupplierQuoteSerializer(serializers.ModelSerializer):
             "received_via_custom",
             "notes",
             "attachment_filename",
+            "attachment_mime_type",
+            "attachment_size_bytes",
             "has_attachment",
+            "supplier_contacts",
             "items",
             "created_by_name",
             "created_at",

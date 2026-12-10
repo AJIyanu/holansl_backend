@@ -1,6 +1,7 @@
 import json
 import logging
 
+from django.db import transaction
 from django.db.models import Count, OuterRef, Prefetch, Subquery
 from django.http import FileResponse, HttpResponse
 from django_filters.rest_framework import DjangoFilterBackend
@@ -288,7 +289,7 @@ class AnalyticsViewSet(viewsets.ViewSet):
 class SupplierQuoteViewSet(viewsets.ModelViewSet):
     queryset = m.SupplierQuote.objects.select_related(
         "supplier", "created_by"
-    ).prefetch_related("items__item")
+    ).prefetch_related("supplier__contact_methods", "items__item", "items__images")
     serializer_class = z.SupplierQuoteSerializer
     permission_classes = [ProcurementPermission]
     pagination_class = StandardPagination
@@ -301,6 +302,8 @@ class SupplierQuoteViewSet(viewsets.ModelViewSet):
     action_permissions = {
         "partial_update": "procurement.change_supplierquote",
         "attachment": "procurement.download_supplierquote",
+        "attachment_preview": "procurement.download_supplierquote",
+        "item_images": "procurement.add_supplierquoteitemimage",
     }
 
     @staticmethod
@@ -315,6 +318,20 @@ class SupplierQuoteViewSet(viewsets.ModelViewSet):
                 return None
         return payload
 
+    @staticmethod
+    def _item_images(request):
+        uploads = {}
+        captions = {}
+        for key in request.FILES:
+            if key.startswith("item_images."):
+                item_id = key.removeprefix("item_images.")
+                uploads[item_id] = request.FILES.getlist(key)
+                captions[item_id] = request.data.get(
+                    f"item_image_caption.{item_id}", ""
+                )
+        return uploads, captions
+
+    @transaction.atomic
     def create(self, request):
         # Use a plain mapping: DRF treats QueryDict nested lists as HTML fields.
         payload = self._payload(request)
@@ -325,9 +342,19 @@ class SupplierQuoteViewSet(viewsets.ModelViewSet):
         quote = services.create_supplier_quote(
             request.user, dict(form.validated_data), request.FILES.get("attachment")
         )
+        uploads, captions = self._item_images(request)
+        lines = {str(line.item_id): line for line in quote.items.all()}
+        if set(uploads) - set(lines):
+            raise serializers.ValidationError(
+                {"item_images": "Choose images only for items in this quotation."}
+            )
+        services.upload_supplier_item_image_groups(
+            request.user, lines, uploads, captions
+        )
         quote = self.get_queryset().get(pk=quote.pk)
         return Response(self.get_serializer(quote).data, status=201)
 
+    @transaction.atomic
     def partial_update(self, request, *args, **kwargs):
         payload = self._payload(request)
         if payload is None:
@@ -339,6 +366,15 @@ class SupplierQuoteViewSet(viewsets.ModelViewSet):
             self.get_object(),
             dict(form.validated_data),
             request.FILES.get("attachment"),
+        )
+        uploads, captions = self._item_images(request)
+        lines = {str(line.item_id): line for line in quote.items.all()}
+        if set(uploads) - set(lines):
+            raise serializers.ValidationError(
+                {"item_images": "Choose images only for items in this quotation."}
+            )
+        services.upload_supplier_item_image_groups(
+            request.user, lines, uploads, captions
         )
         return Response(self.get_serializer(self.get_queryset().get(pk=quote.pk)).data)
 
@@ -365,7 +401,89 @@ class SupplierQuoteViewSet(viewsets.ModelViewSet):
             filename=downloaded.filename,
         )
         response["Cache-Control"] = "private, no-store"
+        response["X-Content-Type-Options"] = "nosniff"
         return response
+
+    @action(detail=True, methods=["get"], url_path="attachment-preview")
+    def attachment_preview(self, request, pk=None):
+        downloaded = services.download_supplier_attachment(self.get_object())
+        response = FileResponse(
+            downloaded.file_object,
+            content_type=downloaded.mime_type,
+            as_attachment=False,
+            filename=downloaded.filename,
+        )
+        response["Content-Disposition"] = f'inline; filename="{downloaded.filename}"'
+        response["Cache-Control"] = "private, no-store"
+        response["X-Content-Type-Options"] = "nosniff"
+        return response
+
+    @action(
+        detail=True,
+        methods=["post"],
+        url_path="item-images",
+        parser_classes=[MultiPartParser, FormParser],
+    )
+    def item_images(self, request, pk=None):
+        quote = self.get_object()
+        try:
+            line = quote.items.get(pk=request.data.get("quote_item"))
+        except (m.SupplierQuoteItem.DoesNotExist, ValueError, TypeError):
+            raise serializers.ValidationError(
+                {"quote_item": "Choose an item line from this supplier quotation."}
+            ) from None
+        files = request.FILES.getlist("files")
+        rows = services.upload_supplier_item_images(
+            request.user, line, files, request.data.get("caption", "")
+        )
+        return Response(
+            z.SupplierQuoteItemImageSerializer(rows, many=True).data, status=201
+        )
+
+
+class SupplierQuoteItemImageViewSet(viewsets.ReadOnlyModelViewSet):
+    queryset = m.SupplierQuoteItemImage.objects.select_related(
+        "quote_item__quote", "quote_item__item"
+    )
+    serializer_class = z.SupplierQuoteItemImageSerializer
+    permission_classes = [ProcurementPermission]
+    http_method_names = ["get", "delete", "head", "options"]
+    action_permissions = {
+        "preview": "procurement.preview_supplierquoteitemimage",
+        "download": "procurement.download_supplierquoteitemimage",
+        "destroy": "procurement.delete_supplierquoteitemimage",
+    }
+
+    @action(detail=True, methods=["get"])
+    def preview(self, request, pk=None):
+        downloaded = services.download_supplier_item_image(self.get_object())
+        response = FileResponse(
+            downloaded.file_object,
+            content_type=downloaded.mime_type,
+            as_attachment=False,
+            filename=downloaded.filename,
+        )
+        response["Content-Disposition"] = f'inline; filename="{downloaded.filename}"'
+        response["Cache-Control"] = "private, no-store"
+        response["X-Content-Type-Options"] = "nosniff"
+        return response
+
+    @action(detail=True, methods=["get"])
+    def download(self, request, pk=None):
+        downloaded = services.download_supplier_item_image(self.get_object())
+        response = FileResponse(
+            downloaded.file_object,
+            content_type=downloaded.mime_type,
+            as_attachment=True,
+            filename=downloaded.filename,
+        )
+        response["Cache-Control"] = "private, no-store"
+        response["X-Content-Type-Options"] = "nosniff"
+        return response
+
+    def destroy(self, request, *args, **kwargs):
+        services.remove_supplier_item_image(request.user, self.get_object())
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class ClientQuotationViewSet(viewsets.ModelViewSet):

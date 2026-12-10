@@ -8,6 +8,7 @@ from .views import (
     ItemRequestViewSet,
     RequestedItemViewSet,
     SupplierQuoteViewSet,
+    SupplierQuoteItemImageViewSet,
     PurchaseOrderViewSet,
     PurchaseViewSet,
     WaybillViewSet,
@@ -21,6 +22,11 @@ router.register("items", RequestedItemViewSet, basename="requested-item")
 router.register("item-images", ItemImageViewSet, basename="item-image")
 router.register("analytics", AnalyticsViewSet, basename="procurement-analytics")
 router.register("supplier-quotes", SupplierQuoteViewSet, basename="supplier-quote")
+router.register(
+    "supplier-quote-item-images",
+    SupplierQuoteItemImageViewSet,
+    basename="supplier-quote-item-image",
+)
 router.register(
     "client-quotations", ClientQuotationViewSet, basename="client-quotation"
 )

@@ -32,6 +32,11 @@ documents are standards/specifications, not additional agent entry points.
   button elements. Button-styled internal navigation must use `Button asChild`
   with `Link`. Retain semantic anchors for external URLs, downloads, `mailto:`
   and `tel:` links.
+- Buttons that start asynchronous work must immediately show a loading state and
+  remain disabled until completion to prevent repeated submissions. Purely local
+  controls such as carousel navigation, tabs and quantity increments are exempt.
+- Every new frontend page route must include a colocated `loading.tsx` skeleton.
+  Protected or remotely loaded media must show a skeleton until it loads or fails.
 - Inspect both repositories as needed, but modify only the repository authorized
   for the task unless the user explicitly permits changes to both.
 - Preserve unrelated changes. Ask about material conflicts; do not turn an old
@@ -45,6 +50,13 @@ documents are standards/specifications, not additional agent entry points.
 - New features, feature changes and corrections must be recorded in the affected
   repository's Git-ignored DEVELOPMENT_LOG.local.md with timestamp, functions,
   reason when known and verification. Do not reset or commit local history.
+
+- Use human-readable names for folder, file, route, breadcrumb and page naming.
+  Prefer a display name or a stable unique property, optionally combined with a
+  meaningful sub-level; do not use UUIDs as names. If an existing API contract
+  requires an opaque UUID identifier, keep it only as the data value needed by
+  that contract, explain why it is unavoidable, and request approval before
+  introducing any new UUID-based naming convention.
 
 ## Backend-specific rules
 

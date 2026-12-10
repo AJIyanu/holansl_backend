@@ -105,6 +105,21 @@ Every line appends an attributed `SUPPLIER_QUOTE_ADDED` item activity. Its sourc
 is the supplier-quote line and metadata identifies the parent quote so the
 dashboard can open the relevant detail page.
 
+Each supplier quote line may also hold up to five supplier item images. JPEG, PNG
+and WebP files are accepted up to 5 MB each, stored privately and deduplicated by
+checksum within that line. Image metadata is included in supplier quote detail.
+Permission-protected preview and download routes are available under
+`/procurement/supplier-quote-item-images/{id}/`; deletion removes the recorded
+provider object and appends an attributed item activity. Adding images through the
+quote form or quote item-image action also appends a full tracker activity.
+
+`GET /procurement/supplier-quotes/{id}/attachment-preview/` streams the existing
+single supplier quotation attachment inline for protected PDF or image preview;
+the attachment action remains a download. Both responses use the file's recorded
+provider and MIME type, disable shared caching and send `nosniff`. Supplier quote
+detail also exposes active contact methods from the linked CRM supplier without
+duplicating CRM contact records.
+
 ## Client quotations
 
 `GET|POST /procurement/client-quotations/` lists or creates Procurement-only

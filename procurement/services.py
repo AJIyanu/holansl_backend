@@ -679,6 +679,13 @@ def edit_supplier_quote(user, quote, data, attachment=None):
         )
     _validate_quote_attachment(attachment)
     previous_lines = {str(line.item_id): line for line in quote.items.all()}
+    previous_values = {
+        item_id: {
+            field: getattr(line, field)
+            for field in ["quantity", "unit_price", "tax_enabled", "tax_rate", "note"]
+        }
+        for item_id, line in previous_lines.items()
+    }
     header_changes = []
     for field, value in data.items():
         previous = getattr(quote, field)
@@ -695,21 +702,39 @@ def edit_supplier_quote(user, quote, data, attachment=None):
     quote.supplier_name = supplier.display_name
     quote.save()
 
-    quote.items.all().delete()
     name = actor_name(user)
     new_lines = {}
     for values in rows:
         item = values.pop("item")
-        line = m.SupplierQuoteItem.objects.create(
-            quote=quote,
-            item=item,
-            item_name=item.name,
-            unit=item.unit,
-            created_by=user,
-            created_by_name=name,
-            **values,
-        )
+        line = previous_lines.get(str(item.id))
+        if line:
+            for field, value in values.items():
+                setattr(line, field, value)
+            line.item_name = item.name
+            line.unit = item.unit
+            line.save()
+        else:
+            line = m.SupplierQuoteItem.objects.create(
+                quote=quote,
+                item=item,
+                item_name=item.name,
+                unit=item.unit,
+                created_by=user,
+                created_by_name=name,
+                **values,
+            )
         new_lines[str(item.id)] = line
+
+    removed_lines = [
+        line for item_id, line in previous_lines.items() if item_id not in new_lines
+    ]
+    for line in removed_lines:
+        for image in line.images.all():
+            get_document_storage(image.storage_provider).delete(
+                external_file_id=image.external_file_id,
+                storage_path=image.storage_path,
+            )
+        line.delete()
 
     for item_id in set(previous_lines) | set(new_lines):
         before = previous_lines.get(item_id)
@@ -724,7 +749,7 @@ def edit_supplier_quote(user, quote, data, attachment=None):
                 ("tax_rate", "tax rate"),
                 ("note", "note"),
             ]:
-                old, new = getattr(before, field), getattr(after, field)
+                old, new = previous_values[item_id][field], getattr(after, field)
                 if old != new:
                     if field in {"quantity", "unit_price", "tax_rate"}:
                         old_text = decimal_display(old)
@@ -794,6 +819,175 @@ def download_supplier_attachment(quote):
         storage_path=quote.attachment_storage_path,
         filename=quote.attachment_filename,
         mime_type=quote.attachment_mime_type,
+    )
+
+
+SUPPLIER_ITEM_IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp"}
+
+
+def _validate_supplier_item_images(line, uploads):
+    if not uploads:
+        raise ValidationError({"files": "Choose at least one supplier item image."})
+    if line.images.count() + len(uploads) > 5:
+        raise ValidationError(
+            {"files": "A supplier quote item can have at most 5 images."}
+        )
+    for upload in uploads:
+        if upload.size > 5 * 1024 * 1024:
+            raise ValidationError({"files": "Each image must be 5 MB or smaller."})
+        if (upload.content_type or "").lower() not in SUPPLIER_ITEM_IMAGE_TYPES:
+            raise ValidationError({"files": "Upload JPEG, PNG or WebP images."})
+
+
+@transaction.atomic
+def upload_supplier_item_images(user, line, uploads, caption=""):
+    line = (
+        m.SupplierQuoteItem.objects.select_for_update()
+        .select_related("quote", "item__request")
+        .get(pk=line.pk)
+    )
+    _validate_supplier_item_images(line, uploads)
+    previous_count = line.images.count()
+    existing_checksums = set(line.images.values_list("checksum", flat=True))
+    checksums = []
+    for upload in uploads:
+        checksum = calculate_document_checksum(upload)
+        upload.seek(0)
+        if checksum in existing_checksums or checksum in checksums:
+            raise ValidationError(
+                {"files": "Do not upload the same image twice for one quoted item."}
+            )
+        checksums.append(checksum)
+    storage = get_document_storage("supabase")
+    last_position = line.images.aggregate(value=Max("position"))["value"]
+    position = last_position + 1 if last_position is not None else 0
+    created = []
+    stored_files = []
+    try:
+        for offset, (upload, checksum) in enumerate(zip(uploads, checksums)):
+            image_id = uuid.uuid4()
+            filename = sanitize_document_filename(upload.name)
+            mime_type = (upload.content_type or "").lower()
+            upload.seek(0)
+            stored = storage.upload(
+                document_id=image_id,
+                party_id=line.quote.supplier_id,
+                category=f"PROCUREMENT/SUPPLIER_QUOTES/{line.quote_id}/ITEM_IMAGES",
+                filename=filename,
+                mime_type=mime_type,
+                size_bytes=upload.size,
+                file_object=upload.file,
+            )
+            stored_files.append(stored)
+            created.append(
+                m.SupplierQuoteItemImage.objects.create(
+                    id=image_id,
+                    quote_item=line,
+                    filename=filename,
+                    mime_type=mime_type,
+                    size_bytes=upload.size,
+                    checksum=checksum,
+                    storage_provider=stored.provider,
+                    external_file_id=stored.external_file_id,
+                    storage_path=stored.storage_path,
+                    caption=caption.strip(),
+                    position=position + offset,
+                    created_by=user,
+                    created_by_name=actor_name(user),
+                )
+            )
+    except Exception:
+        for stored in stored_files:
+            storage.delete(
+                external_file_id=stored.external_file_id,
+                storage_path=stored.storage_path,
+            )
+        raise
+    filenames = ", ".join(image.filename for image in created)
+    _quote_activity(
+        user,
+        line.item,
+        code="SUPPLIER_QUOTE_IMAGES_ADDED",
+        title="Supplier item images added",
+        description=(
+            f"{actor_name(user)} added {len(created)} supplier item image"
+            f"{'s' if len(created) != 1 else ''} ({filenames}) to {line.item_name} "
+            f"from {line.quote.supplier_name}; the image count changed from "
+            f"{previous_count} to {previous_count + len(created)}."
+        ),
+        source_type="SUPPLIER_QUOTE_ITEM",
+        source_id=line.id,
+        metadata={
+            "quote_id": str(line.quote_id),
+            "images": [str(image.id) for image in created],
+        },
+    )
+    return created
+
+
+@transaction.atomic
+def upload_supplier_item_image_groups(user, lines, uploads, captions):
+    for item_id, files in uploads.items():
+        _validate_supplier_item_images(lines[item_id], files)
+    created = []
+    try:
+        for item_id, files in uploads.items():
+            created.extend(
+                upload_supplier_item_images(
+                    user, lines[item_id], files, captions.get(item_id, "")
+                )
+            )
+    except Exception:
+        for image in created:
+            get_document_storage(image.storage_provider).delete(
+                external_file_id=image.external_file_id,
+                storage_path=image.storage_path,
+            )
+        raise
+    return created
+
+
+@transaction.atomic
+def remove_supplier_item_image(user, image):
+    image = (
+        m.SupplierQuoteItemImage.objects.select_for_update()
+        .select_related("quote_item__quote", "quote_item__item")
+        .get(pk=image.pk)
+    )
+    line = image.quote_item
+    previous_count = line.images.count()
+    get_document_storage(image.storage_provider).delete(
+        external_file_id=image.external_file_id,
+        storage_path=image.storage_path,
+    )
+    filename = image.filename
+    image.delete()
+    for position, row in enumerate(line.images.order_by("position", "created_at")):
+        if row.position != position:
+            row.position = position
+            row.save(update_fields=["position"])
+    _quote_activity(
+        user,
+        line.item,
+        code="SUPPLIER_QUOTE_IMAGE_REMOVED",
+        title="Supplier item image removed",
+        description=(
+            f"{actor_name(user)} removed supplier item image {filename} from "
+            f"{line.item_name} supplied by {line.quote.supplier_name}; the image "
+            f"count changed from {previous_count} to {previous_count - 1}."
+        ),
+        source_type="SUPPLIER_QUOTE_ITEM",
+        source_id=line.id,
+        metadata={"quote_id": str(line.quote_id), "filename": filename},
+    )
+
+
+def download_supplier_item_image(image):
+    return get_document_storage(image.storage_provider).download(
+        external_file_id=image.external_file_id,
+        storage_path=image.storage_path,
+        filename=image.filename,
+        mime_type=image.mime_type,
     )
 
 

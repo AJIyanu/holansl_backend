@@ -1,7 +1,7 @@
 # Notifications application
 
-Status: implemented inbox/outbox infrastructure; WhatsApp transport unconfigured.
-Last reviewed: 2026-09-03.
+Status: implemented inbox/outbox infrastructure and authenticated dashboard inbox; WhatsApp transport unconfigured.
+Last reviewed: 2026-12-10.
 
 ## Purpose and data model
 
@@ -51,6 +51,18 @@ serializer validation and service rules can impose additional restrictions.
 | POST | `/notifications/{id}/unread/` | `NotificationInboxViewSet`: unread | IsAuthenticated |
 
 ## Service and API contracts
+
+The dashboard consumes the authenticated inbox and preferences through frontend
+proxies at `/api/dashboard/notifications` and `/api/dashboard/preferences`.
+The inbox page supports search, category/severity and
+read/archive filters, detail viewing, pagination and protected read/unread,
+archive/restore and dismiss actions. The proxy forwards the authenticated
+session; the backend remains responsible for recipient ownership and visibility.
+The preferences page uses the authenticated preference list/detail contracts for
+dashboard, email, WhatsApp, quiet-hours and timezone settings. Preference rows
+are scoped to the authenticated user; the frontend uses the existing opaque
+preference identifier only when updating a saved row and does not use it for
+page, folder, file or breadcrumb naming.
 
 Internal domain callers use notifications.services.notify and
 cancel_scheduled_notification; see service signatures and RecipientSpec rather

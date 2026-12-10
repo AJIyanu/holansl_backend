@@ -47,6 +47,10 @@ class ProcurementItemRequestTests(APITestCase):
                 "change_supplierquote",
                 "view_supplierquote",
                 "download_supplierquote",
+                "add_supplierquoteitemimage",
+                "delete_supplierquoteitemimage",
+                "preview_supplierquoteitemimage",
+                "download_supplierquoteitemimage",
                 "add_clientquotation",
                 "view_clientquotation",
                 "issue_clientquotation",
@@ -238,6 +242,75 @@ class ProcurementItemRequestTests(APITestCase):
         self.assertEqual(storage.deleted, [original])
         self.assertNotEqual(storage.path, original)
         self.assertTrue(storage.path.endswith(f"/{expected}"))
+
+    def test_supplier_quote_item_images_can_be_previewed_and_removed(self):
+        created = self.client.post(
+            reverse("item-request-list"), self.request_payload(), format="json"
+        )
+        item = created.data["items"][0]
+        payload = {
+            "supplier": str(self.supplier.pk),
+            "received_via": "WHATSAPP",
+            "items": json.dumps(
+                [{"item": item["id"], "quantity": "1", "unit_price": "25000"}]
+            ),
+            f"item_images.{item['id']}": picture_file("supplier-pump.png"),
+            f"item_image_caption.{item['id']}": "Supplier sample",
+        }
+        storage = FakePictureStorage()
+        with patch("procurement.services.get_document_storage", return_value=storage):
+            quote = self.client.post(
+                reverse("supplier-quote-list"), payload, format="multipart"
+            )
+            self.assertEqual(quote.status_code, status.HTTP_201_CREATED, quote.data)
+            image = quote.data["items"][0]["images"][0]
+            self.assertEqual(image["caption"], "Supplier sample")
+            preview = self.client.get(
+                reverse("supplier-quote-item-image-preview", args=[image["id"]])
+            )
+            self.assertEqual(preview.status_code, status.HTTP_200_OK)
+            self.assertEqual(preview["Content-Type"], "image/png")
+            self.assertTrue(preview["Content-Disposition"].startswith("inline;"))
+            removed = self.client.delete(
+                reverse("supplier-quote-item-image-detail", args=[image["id"]])
+            )
+        self.assertEqual(removed.status_code, status.HTTP_204_NO_CONTENT)
+        activity = ItemActivity.objects.get(
+            item_id=item["id"], title_code="SUPPLIER_QUOTE_IMAGE_REMOVED"
+        )
+        self.assertIn("supplier-pump.png", activity.description)
+
+    def test_supplier_quote_attachment_has_inline_preview(self):
+        created = self.client.post(
+            reverse("item-request-list"), self.request_payload(), format="json"
+        )
+        item = created.data["items"][0]
+        storage = FakePictureStorage()
+        with patch("procurement.services.get_document_storage", return_value=storage):
+            quote = self.client.post(
+                reverse("supplier-quote-list"),
+                {
+                    "supplier": str(self.supplier.pk),
+                    "received_via": "EMAIL",
+                    "items": json.dumps(
+                        [
+                            {
+                                "item": item["id"],
+                                "quantity": "1",
+                                "unit_price": "25000",
+                            }
+                        ]
+                    ),
+                    "attachment": picture_file("supplier-quote.png"),
+                },
+                format="multipart",
+            )
+            preview = self.client.get(
+                reverse("supplier-quote-attachment-preview", args=[quote.data["id"]])
+            )
+        self.assertEqual(preview.status_code, status.HTTP_200_OK)
+        self.assertTrue(preview["Content-Disposition"].startswith("inline;"))
+        self.assertEqual(preview["X-Content-Type-Options"], "nosniff")
 
     def test_client_quotation_accepts_other_clients_items_without_discount(self):
         created = self.client.post(

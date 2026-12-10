@@ -283,6 +283,40 @@ class SupplierQuoteItem(Record):
         ]
 
 
+class SupplierQuoteItemImage(Record):
+    quote_item = models.ForeignKey(
+        SupplierQuoteItem, on_delete=models.CASCADE, related_name="images"
+    )
+    filename = models.CharField(max_length=255)
+    mime_type = models.CharField(max_length=100)
+    size_bytes = models.PositiveIntegerField()
+    checksum = models.CharField(max_length=64)
+    storage_provider = models.CharField(max_length=30)
+    external_file_id = models.TextField()
+    storage_path = models.TextField()
+    caption = models.CharField(max_length=255, blank=True)
+    position = models.PositiveSmallIntegerField(default=0)
+
+    class Meta:
+        ordering = ["position", "created_at", "id"]
+        permissions = [
+            (
+                "preview_supplierquoteitemimage",
+                "Can preview supplier quote item images",
+            ),
+            (
+                "download_supplierquoteitemimage",
+                "Can download supplier quote item images",
+            ),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["quote_item", "checksum"],
+                name="proc_supplier_item_image_unique",
+            )
+        ]
+
+
 class QuotationDailySequence(models.Model):
     date = models.DateField(primary_key=True)
     next_serial = models.PositiveIntegerField(default=1)

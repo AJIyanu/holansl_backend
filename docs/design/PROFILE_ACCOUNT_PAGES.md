@@ -1,6 +1,6 @@
 # Profile and account pages
 
-Status: PROFILE PAGE COMPLETE; OTHER PAGES PLANNED  
+Status: PROFILE AND NOTIFICATIONS COMPLETE; OTHER PAGES PLANNED
 Owner: HolanSL dashboard account experience  
 Scope: authenticated staff self-service pages reached from the dashboard avatar menu
 
@@ -12,10 +12,10 @@ contract, frontend behaviour, tests and local development log entry are verified
 
 | Page | Route | Status | Primary contract |
 | --- | --- | --- | --- |
-| My profile | `/dashboard/account/profile` | IN PROGRESS | `/account/me/`, self-service profile update and profile-picture routes |
+| My profile | `/dashboard/account/profile` | COMPLETE | `/account/me/`, self-service profile update and profile-picture routes |
 | Account settings | `/dashboard/account/settings` | PLANNED | authentication sessions and password-reset flow |
-| Preferences | `/dashboard/preferences` | PLANNED | notification preferences |
-| Notifications | `/dashboard/notifications` | PLANNED | notification inbox |
+| Preferences | `/dashboard/preferences` | COMPLETE | notification preferences |
+| Notifications | `/dashboard/notifications` | COMPLETE | notification inbox |
 | Help and support | `/dashboard/help` | PLANNED | static help content and support contact |
 
 ## Profile page agreement
@@ -94,8 +94,8 @@ self-profile route; never accept a user ID or storage path from the client.
 ### Later pages
 
 - [ ] Account settings.
-- [ ] Preferences.
-- [ ] Notifications.
+- [x] Preferences: authenticated notification delivery channels, quiet hours and saved overrides.
+- [x] Notifications: authenticated inbox with search, filters, detail view and state actions.
 - [ ] Help and support.
 
 ## Status update rule
