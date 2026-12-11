@@ -217,6 +217,10 @@ class ProcurementItemRequestTests(APITestCase):
             ),
             "attachment": picture_file("unreadable.png"),
         }
+        for row in created.data["items"]:
+            payload[f"item_images.{row['id']}"] = SimpleUploadedFile(
+                "empty.png", b"", content_type="image/png"
+            )
         storage = FakePictureStorage()
         with patch("procurement.services.get_document_storage", return_value=storage):
             response = self.client.post(

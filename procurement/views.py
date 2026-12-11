@@ -325,10 +325,12 @@ class SupplierQuoteViewSet(viewsets.ModelViewSet):
         for key in request.FILES:
             if key.startswith("item_images."):
                 item_id = key.removeprefix("item_images.")
-                uploads[item_id] = request.FILES.getlist(key)
-                captions[item_id] = request.data.get(
-                    f"item_image_caption.{item_id}", ""
-                )
+                files = [file for file in request.FILES.getlist(key) if file.size]
+                if files:
+                    uploads[item_id] = files
+                    captions[item_id] = request.data.get(
+                        f"item_image_caption.{item_id}", ""
+                    )
         return uploads, captions
 
     @transaction.atomic
