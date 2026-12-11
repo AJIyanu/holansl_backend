@@ -46,7 +46,8 @@ own implementation, verification and development-log update.
 
 - [x] Profile page: self-service personal fields, administrator-managed locked
   fields, profile-picture upload/crop/WebP/private storage and dashboard avatar use.
-- [ ] Account settings: own-session review/revocation and approved security flows.
+- [x] Account settings: own-session review/revocation and approved per-user MFA,
+  TOTP, passkey and remembered-browser security flows.
 - [x] Preferences: authenticated notification preferences and dashboard choices.
 - [x] Notifications: full authenticated inbox and state actions.
 - [ ] Help and support: approved static guidance and support contact workflow.

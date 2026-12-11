@@ -68,11 +68,28 @@ class AuthenticationSession(models.Model):
 
 
 class MFAChallenge(models.Model):
+    class Method(models.TextChoices):
+        EMAIL = "email", "Email verification"
+        TOTP = "totp", "Authenticator app"
+        PASSKEY = "passkey", "Passkey"
+
+    class Purpose(models.TextChoices):
+        LOGIN = "login", "Login"
+        REGISTRATION = "registration", "Registration"
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     user = models.ForeignKey(
         User, on_delete=models.CASCADE, related_name="mfa_challenges"
     )
+    method = models.CharField(
+        max_length=20, choices=Method.choices, default=Method.EMAIL
+    )
+    purpose = models.CharField(
+        max_length=20, choices=Purpose.choices, default=Purpose.LOGIN
+    )
     code_hash = models.CharField(max_length=64)
+    webauthn_challenge = models.CharField(max_length=255, blank=True)
+    remember_browser = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
     expires_at = models.DateTimeField()
     last_sent_at = models.DateTimeField(default=timezone.now)
@@ -84,6 +101,54 @@ class MFAChallenge(models.Model):
 
     class Meta:
         indexes = [models.Index(fields=["user", "-created_at"])]
+
+
+class MFASettings(models.Model):
+    user = models.OneToOneField(
+        User, on_delete=models.CASCADE, related_name="mfa_settings"
+    )
+    email_enabled = models.BooleanField(default=True)
+    totp_enabled = models.BooleanField(default=False)
+    remember_browser_enabled = models.BooleanField(default=True)
+    mfa_disabled_until = models.DateTimeField(null=True, blank=True)
+    totp_secret_encrypted = models.TextField(blank=True)
+    totp_pending_secret_encrypted = models.TextField(blank=True)
+    totp_pending_created_at = models.DateTimeField(null=True, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+
+class PasskeyCredential(models.Model):
+    user = models.ForeignKey(
+        User, on_delete=models.CASCADE, related_name="passkey_credentials"
+    )
+    credential_id = models.CharField(max_length=255, unique=True)
+    public_key = models.TextField()
+    sign_count = models.PositiveIntegerField(default=0)
+    name = models.CharField(max_length=100, default="Passkey")
+    created_at = models.DateTimeField(auto_now_add=True)
+    last_used_at = models.DateTimeField(null=True, blank=True)
+    revoked_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["user", "revoked_at"])]
+
+
+class RememberedBrowser(models.Model):
+    user = models.ForeignKey(
+        User, on_delete=models.CASCADE, related_name="remembered_browsers"
+    )
+    token_hash = models.CharField(max_length=64, unique=True)
+    browser_name = models.CharField(max_length=120, blank=True)
+    user_agent = models.TextField(blank=True)
+    ip_address = models.GenericIPAddressField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    last_used_at = models.DateTimeField(null=True, blank=True)
+    expires_at = models.DateTimeField()
+    revoked_at = models.DateTimeField(null=True, blank=True)
+    revoke_reason = models.CharField(max_length=100, blank=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["user", "-last_used_at"])]
 
 
 class LoginThrottle(models.Model):

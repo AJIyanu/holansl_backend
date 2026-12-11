@@ -55,6 +55,7 @@ python-decouple==3.8
 python-dotenv==1.1.1
 pytz==2025.2
 PyYAML==6.0.2
+qrcode==8.2
 redis==8.0.1
 sentry-sdk==2.70.0
 referencing==0.36.2
@@ -75,4 +76,5 @@ urllib3==2.5.0
 vine==5.1.0
 wcwidth==0.2.13
 websockets==16.0
+webauthn==3.0.1
 whitenoise==6.11.0

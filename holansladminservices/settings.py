@@ -13,6 +13,7 @@ https://docs.djangoproject.com/en/5.2/ref/settings/
 from pathlib import Path
 from datetime import timedelta
 import os
+from urllib.parse import urlparse
 
 from .telemetry import configure_sentry
 from dotenv import load_dotenv
@@ -305,6 +306,10 @@ DEFAULT_STAFF_PASSWORD = os.getenv(
 )
 PASSWORD_RESET_EXPIRY_MINUTES = int(os.getenv("PASSWORD_RESET_EXPIRY_MINUTES", "15"))
 FRONTEND_URL = os.getenv("FRONTEND_URL", "https://admin.holansl.com")
+WEBAUTHN_ORIGIN = os.getenv("WEBAUTHN_ORIGIN", FRONTEND_URL).rstrip("/")
+WEBAUTHN_RP_ID = os.getenv(
+    "WEBAUTHN_RP_ID", urlparse(WEBAUTHN_ORIGIN).hostname or "localhost"
+)
 
 EMAIL_BACKEND = os.getenv(
     "EMAIL_BACKEND",

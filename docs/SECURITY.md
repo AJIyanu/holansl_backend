@@ -2,10 +2,14 @@
 
 ## Authentication and onboarding
 
-Interactive login is email-only and requires a second factor delivered to the
-account email. Ordinary accounts must use the exact `holansl.com` domain. The only
-external exception is superuser `aderemijoseph@live.com`; the address alone never
-grants the exception. Password success creates only a short-lived MFA challenge.
+Interactive login is email-only at the password stage and requires a configured
+second factor. Email verification, an authenticator app (TOTP) and passkeys are
+supported per user; when several are enabled, email is the default choice and the
+login page allows the user to select another method. Ordinary accounts must use
+the exact `holansl.com` domain. The only external exception is superuser
+`aderemijoseph@live.com`; the address alone never grants the exception. Password
+success creates only a short-lived MFA challenge unless the user has a valid,
+server-side remembered-browser record.
 JWTs are issued after OTP verification and remain bound to a revocable server-side
 authentication session. Login and OTP failures are rate-limited by account and IP.
 When and only when `APP_ENV=development`, a valid password issues the same managed
@@ -50,10 +54,19 @@ and initiates the existing reset-link flow. Keep current account routes.
 Any gap between UI redirection and this flow needs a separately approved,
 tested change; do not invent a new change-password endpoint.
 
-Keep access/refresh tokens in HTTP-only cookies. Never expose tokens, raw reset
+Keep access/refresh tokens in HTTP-only cookies. Remembered-browser tokens are
+also HTTP-only and never appear in URLs or ordinary frontend state. Never expose tokens, raw reset
 codes, storage keys or sensitive CRM data in logs, general caches or URL parameters
 other than the existing protected reset-link flow. Preserve neutral reset-request
 responses and expiry/single-use rules.
+
+MFA settings are per-user. Turning off every configured MFA method creates a
+48-hour temporary grace period; after it expires, email MFA is automatically
+re-enabled and required at the next login. Password reset, recovery and other
+security-critical flows remain protected and are not disabled by notification or
+MFA email preferences. A successful MFA verification can open another 48-hour
+remembered-browser window when selected. The managed session itself expires after
+24 hours, including when a browser is remembered.
 
 Logout revokes both the access and refresh JWT IDs through SimpleJWT's blacklist
 tables. JWT authentication checks the blacklist so a revoked access token cannot

@@ -54,8 +54,15 @@ serializer validation and service rules can impose additional restrictions.
 | GET | `/account/health/` | `health_check`: get | AllowAny |
 | POST | `/account/password-reset/request/` | `ForgotPasswordView`: post | AllowAny |
 | POST | `/token/` | `HolanTokenObtainPairView`: post | Email/password stage; creates an email MFA challenge |
-| POST | `/account/mfa/verify/` | `EmailMFAVerifyView`: post | Verify one-time email code and issue session-bound tokens |
+| POST | `/account/mfa/verify/` | `EmailMFAVerifyView`: post | Verify email or authenticator-app code and issue session-bound tokens |
 | POST | `/account/mfa/resend/` | `EmailMFAResendView`: post | Replace a challenge code subject to cooldown and resend limits |
+| POST | `/account/mfa/select/` | `SelectMFAMethodView`: post | Select email, authenticator app or passkey for an active login challenge |
+| GET, PATCH | `/account/mfa/settings/` | `MFASettingsView`: get or update | Read or update the current user's MFA methods |
+| POST | `/account/mfa/totp/setup/` | `TOTPSetupView`: post | Begin authenticator-app setup for the current user |
+| POST | `/account/mfa/totp/setup/verify/` | `TOTPSetupVerifyView`: post | Confirm an authenticator code and enable TOTP |
+| POST | `/account/mfa/passkey/register/options/` | `PasskeyRegistrationOptionsView`: post | Create browser passkey registration options |
+| POST | `/account/mfa/passkey/register/verify/` | `PasskeyRegistrationVerifyView`: post | Verify and save a browser passkey |
+| POST | `/account/mfa/passkey/login/verify/` | `PasskeyLoginVerifyView`: post | Verify a passkey during login |
 | GET, DELETE | `/account/sessions/{id}/` | `AuthenticationSessionViewSet` | List or revoke the user's own managed sessions |
 | POST | `/account/sessions/revoke-others/` | `AuthenticationSessionViewSet` | Revoke all of the user's sessions except the current session |
 | POST | `/token/refresh/` | `SessionTokenRefreshView`: post | Refresh only an active managed session |
@@ -64,8 +71,9 @@ serializer validation and service rules can impose additional restrictions.
 
 - Token obtain accepts email/password only. Authentication is limited to active
   `@holansl.com` accounts, plus the exact `aderemijoseph@live.com` address only
-  when that account is a superuser. A valid password returns a five-minute email
-  MFA challenge, never tokens. The six-digit code is hashed, single-use and limited
+  when that account is a superuser. A valid password returns a five-minute MFA
+  challenge, never tokens, unless the user has a valid remembered-browser record
+  or is within the explicit 48-hour all-MFA-disabled grace period. The six-digit code is hashed, single-use and limited
   to five attempts; resend has a 30-second cooldown and three-replacement limit.
   Successful verification creates a 24-hour managed session and issues a 15-minute
   access token plus 24-hour refresh token carrying that session ID.
@@ -90,8 +98,21 @@ serializer validation and service rules can impose additional restrictions.
   Development sessions skip device and impossible-travel evaluation so unsigned
   localhost requests cannot revoke themselves; their expiry and manual/logout
   revocation checks remain enforced.
-- Login OTP email uses the sensitive immediate email-only service. Codes are not
+- Login OTP email uses the sensitive immediate email-only service only when email
+  MFA is enabled and selected. Security-critical password reset and recovery
+  messages continue to bypass notification preferences. Codes are not
   persisted in notification/outbox records, audit metadata, API responses or URLs.
+- WebAuthn uses `WEBAUTHN_ORIGIN` and `WEBAUTHN_RP_ID`. Local development should
+  use `http://localhost:3000` and `localhost`; production should use the exact
+  HTTPS frontend origin and its registrable host, for example
+  `https://admin.holansl.com` and `admin.holansl.com`. These values must be
+  configured independently in Render and local `.env` files; the API domain is
+  not the WebAuthn relying-party origin.
+- Authenticator-app enrollment returns an authenticated QR-code data URI and an
+  `otpauth://` fallback. TOTP uses a 20-byte base32 secret, SHA-1 HMAC, six-digit
+  codes and 30-second time steps. Verification accepts the current step plus one
+  adjacent step on either side to tolerate small device/server clock drift; the
+  server host and user device should still use reliable network time.
 - Logout accepts {"access":"TOKEN","refresh":"TOKEN"}. Both JWTs must be
   signed, unexpired, have their expected token types and belong to the same user.
   A successful request blacklists both JWT IDs, immediately rejects the access

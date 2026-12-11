@@ -1,9 +1,10 @@
 from django.contrib.auth.models import Permission
+from datetime import timedelta
 from django.db.models import Prefetch, Q
 from django.http import HttpResponse, JsonResponse
-from django.db import transaction
 from rest_framework.parsers import MultiPartParser, FormParser
 from django.utils import timezone
+from django.db import transaction
 from rest_framework import status, viewsets
 from rest_framework.decorators import action, api_view, permission_classes
 from rest_framework.exceptions import PermissionDenied
@@ -31,7 +32,22 @@ from .models import (
     Role,
     StaffProfile,
     User,
+    MFAChallenge,
+    PasskeyCredential,
 )
+from .auth_security import (
+    create_passkey_login_challenge,
+    create_passkey_registration_challenge,
+    webauthn_settings,
+    create_managed_session_tokens,
+    encrypt_totp_secret,
+    generate_totp_secret,
+    get_mfa_settings,
+    totp_uri,
+    totp_qr_data_uri,
+)
+from webauthn import verify_authentication_response, verify_registration_response
+from webauthn.helpers import base64url_to_bytes, bytes_to_base64url
 from .permissions import (
     CanManageDepartmentLeadership,
     CanViewAuditLogs,
@@ -48,6 +64,9 @@ from .serializers import (
     DepartmentSerializer,
     EmailMFAVerifySerializer,
     EmailMFAResendSerializer,
+    MFASettingsSerializer,
+    TOTPSetupVerifySerializer,
+    SelectMFAMethodSerializer,
     ForgotPasswordSerializer,
     HolanTokenObtainPairSerializer,
     PasswordResetConfirmSerializer,
@@ -207,6 +226,223 @@ class EmailMFAResendView(APIView):
             {"detail": "If the challenge is still valid, a new code was sent."},
             status=status.HTTP_200_OK,
         )
+
+
+class SelectMFAMethodView(APIView):
+    authentication_classes = []
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        serializer = SelectMFAMethodSerializer(data=request.data, context={"request": request})
+        serializer.is_valid(raise_exception=True)
+        from .auth_security import create_mfa_challenge, create_passkey_login_challenge
+
+        old = serializer.validated_data["challenge"]
+        method = serializer.validated_data["method"]
+        if method == MFAChallenge.Method.PASSKEY:
+            challenge, options = create_passkey_login_challenge(old.user, request)
+            challenge.remember_browser = serializer.validated_data["remember_browser"]
+            challenge.save(update_fields=["remember_browser"])
+        else:
+            challenge = create_mfa_challenge(
+                old.user,
+                request,
+                method,
+                remember_browser=serializer.validated_data["remember_browser"],
+            )
+            options = None
+        old.consumed_at = timezone.now()
+        old.save(update_fields=["consumed_at"])
+        email = old.user.email
+        local, domain = email.split("@", 1)
+        result = {
+            "challenge_id": str(challenge.id),
+            "method": method,
+            "email_hint": f"{local[:2]}{'*' * max(2, len(local) - 2)}@{domain}"
+            if method == MFAChallenge.Method.EMAIL else None,
+        }
+        if options is not None:
+            result["passkey_options"] = options
+        return Response(result)
+
+
+class MFASettingsView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        settings_row = get_mfa_settings(request.user)
+        return Response(MFASettingsSerializer(settings_row).data)
+
+    def patch(self, request):
+        settings_row = get_mfa_settings(request.user)
+        serializer = MFASettingsSerializer(
+            settings_row, data=request.data, partial=True
+        )
+        serializer.is_valid(raise_exception=True)
+        updated = serializer.save()
+        if not updated.email_enabled and not updated.totp_enabled and not updated.user.passkey_credentials.filter(revoked_at__isnull=True).exists():
+            updated.mfa_disabled_until = timezone.now() + timedelta(hours=48)
+            updated.save(update_fields=["mfa_disabled_until", "updated_at"])
+        elif updated.email_enabled or updated.totp_enabled:
+            updated.mfa_disabled_until = None
+            updated.save(update_fields=["mfa_disabled_until", "updated_at"])
+        return Response(MFASettingsSerializer(updated).data)
+
+
+class TOTPSetupView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        settings_row = get_mfa_settings(request.user)
+        secret = generate_totp_secret()
+        settings_row.totp_pending_secret_encrypted = encrypt_totp_secret(secret)
+        settings_row.totp_pending_created_at = timezone.now()
+        settings_row.save(
+            update_fields=[
+                "totp_pending_secret_encrypted",
+                "totp_pending_created_at",
+                "updated_at",
+            ]
+        )
+        uri = totp_uri(request.user, secret)
+        return Response(
+            {
+                "secret": secret,
+                "otpauth_uri": uri,
+                "qr_code_data_uri": totp_qr_data_uri(uri),
+            }
+        )
+
+
+class TOTPSetupVerifyView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        serializer = TOTPSetupVerifySerializer(
+            data=request.data, context={"request": request}
+        )
+        serializer.is_valid(raise_exception=True)
+        return Response(MFASettingsSerializer(get_mfa_settings(request.user)).data)
+
+
+class PasskeyRegistrationOptionsView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        challenge, options = create_passkey_registration_challenge(request.user, request)
+        return Response({"challenge_id": str(challenge.id), "options": options})
+
+
+class PasskeyRegistrationVerifyView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    @transaction.atomic
+    def post(self, request):
+        challenge = MFAChallenge.objects.select_for_update().filter(
+            id=request.data.get("challenge_id"),
+            user=request.user,
+            method=MFAChallenge.Method.PASSKEY,
+            purpose=MFAChallenge.Purpose.REGISTRATION,
+            consumed_at__isnull=True,
+            expires_at__gt=timezone.now(),
+        ).first()
+        credential = request.data.get("credential")
+        if not challenge or not isinstance(credential, dict):
+            return Response({"detail": "Passkey registration expired."}, status=400)
+        rp_id, origin = webauthn_settings()
+        try:
+            verified = verify_registration_response(
+                credential=credential,
+                expected_challenge=base64url_to_bytes(challenge.webauthn_challenge),
+                expected_rp_id=rp_id,
+                expected_origin=origin,
+            )
+        except Exception:
+            return Response({"detail": "Passkey registration could not be verified."}, status=400)
+        PasskeyCredential.objects.create(
+            user=request.user,
+            credential_id=bytes_to_base64url(verified.credential_id),
+            public_key=bytes_to_base64url(verified.credential_public_key),
+            sign_count=verified.sign_count,
+            name=(request.data.get("name") or "Passkey")[:100],
+        )
+        challenge.consumed_at = timezone.now()
+        challenge.save(update_fields=["consumed_at"])
+        settings_row = get_mfa_settings(request.user)
+        return Response(MFASettingsSerializer(settings_row).data)
+
+
+class PasskeyLoginOptionsView(APIView):
+    authentication_classes = []
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        challenge = MFAChallenge.objects.filter(
+            id=request.data.get("challenge_id"),
+            method=MFAChallenge.Method.PASSKEY,
+            purpose=MFAChallenge.Purpose.LOGIN,
+            consumed_at__isnull=True,
+            expires_at__gt=timezone.now(),
+        ).first()
+        if not challenge:
+            return Response({"detail": "The passkey challenge is invalid or expired."}, status=400)
+        replacement, options = create_passkey_login_challenge(challenge.user, request)
+        challenge.consumed_at = timezone.now()
+        challenge.save(update_fields=["consumed_at"])
+        replacement.remember_browser = challenge.remember_browser
+        replacement.save(update_fields=["remember_browser"])
+        return Response({"challenge_id": str(replacement.id), "options": options})
+
+
+class PasskeyLoginVerifyView(APIView):
+    authentication_classes = []
+    permission_classes = [AllowAny]
+
+    @transaction.atomic
+    def post(self, request):
+        challenge = MFAChallenge.objects.select_for_update().filter(
+            id=request.data.get("challenge_id"),
+            method=MFAChallenge.Method.PASSKEY,
+            purpose=MFAChallenge.Purpose.LOGIN,
+            consumed_at__isnull=True,
+            expires_at__gt=timezone.now(),
+        ).first()
+        credential = request.data.get("credential")
+        if not challenge or not isinstance(credential, dict):
+            return Response({"detail": "The passkey challenge is invalid or expired."}, status=400)
+        credential_id = credential.get("id") or credential.get("rawId")
+        stored = PasskeyCredential.objects.filter(
+            user=challenge.user,
+            credential_id=credential_id,
+            revoked_at__isnull=True,
+        ).first()
+        if not stored:
+            return Response({"detail": "This passkey is not registered."}, status=400)
+        rp_id, origin = webauthn_settings()
+        try:
+            verified = verify_authentication_response(
+                credential=credential,
+                expected_challenge=base64url_to_bytes(challenge.webauthn_challenge),
+                expected_rp_id=rp_id,
+                expected_origin=origin,
+                credential_public_key=base64url_to_bytes(stored.public_key),
+                credential_current_sign_count=stored.sign_count,
+            )
+        except Exception:
+            return Response({"detail": "The passkey could not be verified."}, status=400)
+        stored.sign_count = verified.new_sign_count
+        stored.last_used_at = timezone.now()
+        stored.save(update_fields=["sign_count", "last_used_at"])
+        challenge.consumed_at = timezone.now()
+        challenge.save(update_fields=["consumed_at"])
+        _session, tokens = create_managed_session_tokens(challenge.user, request)
+        if challenge.remember_browser:
+            from .auth_security import create_remembered_browser
+
+            tokens["remembered_browser_token"] = create_remembered_browser(
+                challenge.user, request
+            )
+        return Response(tokens)
 
 
 class SessionTokenRefreshView(TokenRefreshView):

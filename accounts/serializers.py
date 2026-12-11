@@ -1,3 +1,5 @@
+from datetime import timedelta
+
 from django.conf import settings
 from django.contrib.auth import authenticate, get_user_model
 from django.contrib.auth.models import Permission
@@ -15,14 +17,20 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from .auth_security import (
     company_email_is_allowed,
     client_ip_for_request,
-    create_email_challenge,
     create_managed_session_tokens,
+    consume_remembered_browser,
+    create_mfa_challenge,
+    create_passkey_login_challenge,
+    decrypt_totp_secret,
+    effective_mfa_methods,
+    get_mfa_settings,
     login_email_is_allowed,
     record_login_failure,
     resend_email_challenge,
     throttle_is_blocked,
     validate_session_context,
     verify_email_challenge,
+    verify_totp_code,
 )
 from .system_health import can_view_system_health
 from .models import (
@@ -34,6 +42,8 @@ from .models import (
     Role,
     StaffProfile,
     User,
+    MFAChallenge,
+    MFASettings,
 )
 from .utils import (
     create_audit_log,
@@ -92,6 +102,8 @@ def get_user_agent(request):
 
 
 class HolanTokenObtainPairSerializer(TokenObtainPairSerializer):
+    remember_browser = serializers.BooleanField(required=False, write_only=True)
+
     def validate(self, attrs):
         request = self.context.get("request")
         username = attrs.get(self.username_field, "").strip()
@@ -139,19 +151,50 @@ class HolanTokenObtainPairSerializer(TokenObtainPairSerializer):
             )
             return tokens
 
+        methods = effective_mfa_methods(self.user)
+        remembered = request.headers.get("X-Holansl-Remembered-Browser") if request else None
+        if not methods or consume_remembered_browser(self.user, remembered):
+            _session, tokens = create_managed_session_tokens(self.user, request)
+            tokens["remembered_browser_used"] = bool(remembered)
+            return tokens
+
+        default_method = MFAChallenge.Method.EMAIL if MFAChallenge.Method.EMAIL in methods else methods[0]
+        remember_browser = bool(attrs.get("remember_browser")) and get_mfa_settings(
+            self.user
+        ).remember_browser_enabled
         try:
-            challenge = create_email_challenge(self.user, request)
+            if default_method == MFAChallenge.Method.PASSKEY:
+                challenge, options = create_passkey_login_challenge(self.user, request)
+                challenge.remember_browser = remember_browser
+                challenge.save(update_fields=["remember_browser"])
+            else:
+                options = None
+                challenge = create_mfa_challenge(
+                    self.user,
+                    request,
+                    default_method,
+                    remember_browser=remember_browser,
+                )
         except Exception:
             raise serializers.ValidationError(
                 {"detail": "Sign-in code could not be sent. Please try again."}
             ) from None
 
-        return {
+        response = {
             "mfa_required": True,
             "challenge_id": str(challenge.id),
             "expires_in": 300,
             "email_hint": self._email_hint(self.user.email),
+            "mfa_methods": methods,
+            "default_mfa_method": default_method,
+            "remembered_browser_expired": bool(remembered),
+            "remember_browser_allowed": get_mfa_settings(
+                self.user
+            ).remember_browser_enabled,
         }
+        if options is not None:
+            response["passkey_options"] = options
+        return response
 
     @staticmethod
     def _email_hint(email):
@@ -255,11 +298,34 @@ class EmailMFAVerifySerializer(serializers.Serializer):
     code = serializers.RegexField(r"^\d{6}$", write_only=True)
 
     def validate(self, attrs):
-        session, tokens = verify_email_challenge(
-            challenge_id=attrs["challenge_id"],
-            code=attrs["code"],
-            request=self.context.get("request"),
-        )
+        challenge = MFAChallenge.objects.select_related("user").filter(
+            id=attrs["challenge_id"],
+            method=MFAChallenge.Method.TOTP,
+            purpose=MFAChallenge.Purpose.LOGIN,
+            consumed_at__isnull=True,
+            expires_at__gt=timezone.now(),
+            attempts__lt=5,
+        ).first()
+        if challenge:
+            settings_row = get_mfa_settings(challenge.user)
+            secret = decrypt_totp_secret(settings_row.totp_secret_encrypted)
+            valid = bool(secret) and verify_totp_code(secret, attrs["code"])
+            if valid:
+                challenge.consumed_at = timezone.now()
+                challenge.save(update_fields=["consumed_at"])
+                session, tokens = create_managed_session_tokens(
+                    challenge.user, self.context.get("request")
+                )
+            else:
+                challenge.attempts += 1
+                challenge.save(update_fields=["attempts"])
+                session, tokens = None, None
+        else:
+            session, tokens = verify_email_challenge(
+                challenge_id=attrs["challenge_id"],
+                code=attrs["code"],
+                request=self.context.get("request"),
+            )
         if not session:
             raise serializers.ValidationError(
                 {"detail": "The sign-in code is invalid or expired."}
@@ -274,13 +340,92 @@ class EmailMFAResendSerializer(serializers.Serializer):
 
     def validate(self, attrs):
         try:
-            accepted = resend_email_challenge(attrs["challenge_id"])
+            challenge = MFAChallenge.objects.filter(
+                id=attrs["challenge_id"], method=MFAChallenge.Method.EMAIL
+            ).first()
+            accepted = bool(challenge) and resend_email_challenge(attrs["challenge_id"])
         except Exception:
             accepted = False
         if not accepted:
             raise serializers.ValidationError(
                 {"detail": "A new code cannot be sent yet. Please wait and try again."}
             )
+        return attrs
+
+
+class SelectMFAMethodSerializer(serializers.Serializer):
+    challenge_id = serializers.UUIDField()
+    method = serializers.ChoiceField(choices=MFAChallenge.Method.choices)
+    remember_browser = serializers.BooleanField(required=False, default=False)
+
+    def validate(self, attrs):
+        challenge = MFAChallenge.objects.filter(
+            id=attrs["challenge_id"],
+            purpose=MFAChallenge.Purpose.LOGIN,
+            consumed_at__isnull=True,
+            expires_at__gt=timezone.now(),
+        ).first()
+        if not challenge or attrs["method"] not in effective_mfa_methods(challenge.user):
+            raise serializers.ValidationError({"detail": "That sign-in method is unavailable."})
+        attrs["challenge"] = challenge
+        return attrs
+
+
+class MFASettingsSerializer(serializers.ModelSerializer):
+    passkey_enabled = serializers.SerializerMethodField()
+    methods = serializers.SerializerMethodField()
+    disable_expires_at = serializers.DateTimeField(
+        source="mfa_disabled_until", read_only=True
+    )
+
+    class Meta:
+        model = MFASettings
+        fields = (
+            "email_enabled",
+            "totp_enabled",
+            "remember_browser_enabled",
+            "passkey_enabled",
+            "methods",
+            "disable_expires_at",
+        )
+        read_only_fields = ("passkey_enabled", "methods", "disable_expires_at")
+
+    def get_passkey_enabled(self, obj):
+        return obj.user.passkey_credentials.filter(revoked_at__isnull=True).exists()
+
+    def get_methods(self, obj):
+        return effective_mfa_methods(obj.user)
+
+
+class TOTPSetupVerifySerializer(serializers.Serializer):
+    code = serializers.RegexField(r"^\d{6}$")
+
+    def validate(self, attrs):
+        settings_row = get_mfa_settings(self.context["request"].user)
+        secret = decrypt_totp_secret(settings_row.totp_pending_secret_encrypted)
+        if (
+            not secret
+            or not settings_row.totp_pending_created_at
+            or settings_row.totp_pending_created_at
+            <= timezone.now() - timedelta(minutes=5)
+            or not verify_totp_code(secret, attrs["code"])
+        ):
+            raise serializers.ValidationError({"code": "The authenticator code is invalid."})
+        settings_row.totp_secret_encrypted = settings_row.totp_pending_secret_encrypted
+        settings_row.totp_pending_secret_encrypted = ""
+        settings_row.totp_pending_created_at = None
+        settings_row.totp_enabled = True
+        settings_row.mfa_disabled_until = None
+        settings_row.save(
+            update_fields=[
+                "totp_secret_encrypted",
+                "totp_pending_secret_encrypted",
+                "totp_pending_created_at",
+                "totp_enabled",
+                "mfa_disabled_until",
+                "updated_at",
+            ]
+        )
         return attrs
 
 

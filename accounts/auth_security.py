@@ -1,6 +1,9 @@
 import hashlib
 import hmac
 import secrets
+import base64
+import json
+import io
 from datetime import timedelta
 
 from django.conf import settings
@@ -8,12 +11,31 @@ from django.db import transaction
 from django.utils import timezone
 from django.utils.crypto import salted_hmac
 from django.utils.html import escape
+import qrcode
+from cryptography.fernet import Fernet, InvalidToken
+from webauthn import (
+    generate_authentication_options,
+    generate_registration_options,
+    options_to_json,
+)
+from webauthn.helpers import bytes_to_base64url
+from webauthn.helpers.structs import (
+    AuthenticatorSelectionCriteria,
+    ResidentKeyRequirement,
+    UserVerificationRequirement,
+)
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from notifications.services import send_sensitive_email
 
 from .client_context import distance_km, get_trusted_client_context
-from .models import AuthenticationSession, LoginThrottle, MFAChallenge
+from .models import (
+    AuthenticationSession,
+    LoginThrottle,
+    MFAChallenge,
+    MFASettings,
+    RememberedBrowser,
+)
 from .utils import get_client_ip
 
 
@@ -90,6 +112,85 @@ def _otp_hash(challenge_id, code):
     ).hexdigest()
 
 
+def get_mfa_settings(user):
+    settings_row, _ = MFASettings.objects.get_or_create(user=user)
+    if (
+        settings_row.mfa_disabled_until
+        and settings_row.mfa_disabled_until <= timezone.now()
+    ):
+        settings_row.email_enabled = True
+        settings_row.mfa_disabled_until = None
+        settings_row.save(update_fields=["email_enabled", "mfa_disabled_until", "updated_at"])
+    return settings_row
+
+
+def _totp_fernet():
+    key = base64.urlsafe_b64encode(hashlib.sha256(settings.SECRET_KEY.encode()).digest())
+    return Fernet(key)
+
+
+def encrypt_totp_secret(secret):
+    return _totp_fernet().encrypt(secret.encode()).decode()
+
+
+def decrypt_totp_secret(value):
+    if not value:
+        return ""
+    try:
+        return _totp_fernet().decrypt(value.encode()).decode()
+    except (InvalidToken, ValueError):
+        return ""
+
+
+def effective_mfa_methods(user):
+    settings_row = get_mfa_settings(user)
+    if settings_row.mfa_disabled_until and settings_row.mfa_disabled_until > timezone.now():
+        return []
+    methods = []
+    if settings_row.email_enabled:
+        methods.append(MFAChallenge.Method.EMAIL)
+    if settings_row.totp_enabled and decrypt_totp_secret(settings_row.totp_secret_encrypted):
+        methods.append(MFAChallenge.Method.TOTP)
+    if user.passkey_credentials.filter(revoked_at__isnull=True).exists():
+        methods.append(MFAChallenge.Method.PASSKEY)
+    return methods
+
+
+def _remembered_browser_hash(raw_token):
+    return hashlib.sha256(f"holansl-remembered-browser:{raw_token}".encode()).hexdigest()
+
+
+def consume_remembered_browser(user, raw_token):
+    if not raw_token:
+        return False
+    now = timezone.now()
+    browser = RememberedBrowser.objects.filter(
+        user=user,
+        token_hash=_remembered_browser_hash(raw_token),
+        revoked_at__isnull=True,
+        expires_at__gt=now,
+    ).first()
+    if not browser:
+        return False
+    browser.last_used_at = now
+    browser.save(update_fields=["last_used_at"])
+    return True
+
+
+def create_remembered_browser(user, request):
+    raw_token = secrets.token_urlsafe(48)
+    context = trusted_context(request)
+    RememberedBrowser.objects.create(
+        user=user,
+        token_hash=_remembered_browser_hash(raw_token),
+        browser_name=(context.user_agent or "Browser")[:120],
+        user_agent=context.user_agent,
+        ip_address=context.ip_address,
+        expires_at=timezone.now() + timedelta(hours=48),
+    )
+    return raw_token
+
+
 def _send_otp(user, code):
     send_sensitive_email(
         destination=user.email,
@@ -107,7 +208,7 @@ def _send_otp(user, code):
     )
 
 
-def create_email_challenge(user, request):
+def create_email_challenge(user, request, *, remember_browser=False):
     now = timezone.now()
     context = trusted_context(request)
     MFAChallenge.objects.filter(
@@ -115,7 +216,9 @@ def create_email_challenge(user, request):
     ).update(consumed_at=now)
     challenge = MFAChallenge.objects.create(
         user=user,
+        method=MFAChallenge.Method.EMAIL,
         code_hash="pending",
+        remember_browser=remember_browser,
         expires_at=now + timedelta(minutes=5),
         ip_address=context.ip_address,
         user_agent=context.user_agent,
@@ -129,6 +232,27 @@ def create_email_challenge(user, request):
         raise
     challenge.save(update_fields=["code_hash"])
     return challenge
+
+
+def create_mfa_challenge(user, request, method, *, remember_browser=False):
+    if method == MFAChallenge.Method.EMAIL:
+        return create_email_challenge(
+            user, request, remember_browser=remember_browser
+        )
+    now = timezone.now()
+    context = trusted_context(request)
+    MFAChallenge.objects.filter(
+        user=user, consumed_at__isnull=True, expires_at__gt=now
+    ).update(consumed_at=now)
+    return MFAChallenge.objects.create(
+        user=user,
+        method=method,
+        code_hash="pending",
+        remember_browser=remember_browser,
+        expires_at=now + timedelta(minutes=5),
+        ip_address=context.ip_address,
+        user_agent=context.user_agent,
+    )
 
 
 def create_managed_session_tokens(user, request):
@@ -211,7 +335,111 @@ def verify_email_challenge(*, challenge_id, code, request):
         return None, None
     challenge.consumed_at = now
     challenge.save(update_fields=["attempts", "consumed_at"])
-    return create_managed_session_tokens(challenge.user, request)
+    session, tokens = create_managed_session_tokens(challenge.user, request)
+    if challenge.remember_browser:
+        tokens["remembered_browser_token"] = create_remembered_browser(
+            challenge.user, request
+        )
+    return session, tokens
+
+
+def _totp_code(secret, timestamp=None):
+    timestamp = int(timestamp or timezone.now().timestamp())
+    counter = timestamp // 30
+    key = base64.b32decode(secret.upper() + "=" * (-len(secret) % 8))
+    digest = hmac.new(key, counter.to_bytes(8, "big"), hashlib.sha1).digest()
+    offset = digest[-1] & 0x0F
+    number = int.from_bytes(digest[offset : offset + 4], "big") & 0x7FFFFFFF
+    return f"{number % 1_000_000:06d}"
+
+
+def verify_totp_code(secret, code):
+    now = timezone.now().timestamp()
+    return any(
+        hmac.compare_digest(_totp_code(secret, now + offset), code)
+        for offset in (-30, 0, 30)
+    )
+
+
+def generate_totp_secret():
+    return base64.b32encode(secrets.token_bytes(20)).decode().rstrip("=")
+
+
+def totp_uri(user, secret):
+    issuer = "HolanSL"
+    label = f"{issuer}:{user.email}"
+    return (
+        "otpauth://totp/"
+        f"{label}?secret={secret}&issuer={issuer}&algorithm=SHA1&digits=6&period=30"
+    )
+
+
+def totp_qr_data_uri(uri):
+    image = qrcode.make(uri)
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+    return "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode()
+
+
+def webauthn_settings():
+    from urllib.parse import urlparse
+
+    origin = getattr(settings, "WEBAUTHN_ORIGIN", settings.FRONTEND_URL)
+    rp_id = getattr(settings, "WEBAUTHN_RP_ID", urlparse(origin).hostname)
+    return rp_id, origin
+
+
+def create_passkey_registration_challenge(user, request):
+    rp_id, _origin = webauthn_settings()
+    options = generate_registration_options(
+        rp_id=rp_id,
+        rp_name="HolanSL Admin",
+        user_name=user.email,
+        user_id=str(user.id).encode(),
+        user_display_name=user.get_full_name() or user.username,
+        authenticator_selection=AuthenticatorSelectionCriteria(
+            resident_key=ResidentKeyRequirement.PREFERRED,
+            user_verification=UserVerificationRequirement.PREFERRED,
+        ),
+    )
+    challenge = MFAChallenge.objects.create(
+        user=user,
+        method=MFAChallenge.Method.PASSKEY,
+        purpose=MFAChallenge.Purpose.REGISTRATION,
+        code_hash="registration",
+        webauthn_challenge=bytes_to_base64url(options.challenge),
+        expires_at=timezone.now() + timedelta(minutes=5),
+        ip_address=trusted_context(request).ip_address,
+        user_agent=trusted_context(request).user_agent,
+    )
+    return challenge, json.loads(options_to_json(options))
+
+
+def create_passkey_login_challenge(user, request):
+    from webauthn.helpers import base64url_to_bytes
+    from webauthn.helpers.structs import PublicKeyCredentialDescriptor
+
+    rp_id, _origin = webauthn_settings()
+    credentials = [
+        PublicKeyCredentialDescriptor(id=base64url_to_bytes(item.credential_id))
+        for item in user.passkey_credentials.filter(revoked_at__isnull=True)
+    ]
+    options = generate_authentication_options(
+        rp_id=rp_id,
+        allow_credentials=credentials or None,
+        user_verification=UserVerificationRequirement.PREFERRED,
+    )
+    challenge = MFAChallenge.objects.create(
+        user=user,
+        method=MFAChallenge.Method.PASSKEY,
+        purpose=MFAChallenge.Purpose.LOGIN,
+        code_hash="pending",
+        webauthn_challenge=bytes_to_base64url(options.challenge),
+        expires_at=timezone.now() + timedelta(minutes=5),
+        ip_address=trusted_context(request).ip_address,
+        user_agent=trusted_context(request).user_agent,
+    )
+    return challenge, json.loads(options_to_json(options))
 
 
 def _send_security_alert(session, reason):
