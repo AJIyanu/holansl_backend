@@ -650,6 +650,31 @@ class PurchaseOrderViewSet(viewsets.ModelViewSet):
             filename=downloaded.filename,
         )
 
+    @action(detail=True, methods=["get"], url_path="attachment-preview")
+    def attachment_preview(self, request, pk=None):
+        row = self.get_object()
+        if not row.attachment_external_file_id:
+            return Response(
+                {"detail": "This purchase order has no attachment."}, status=404
+            )
+        downloaded = services.get_document_storage(
+            row.attachment_storage_provider
+        ).download(
+            external_file_id=row.attachment_external_file_id,
+            storage_path=row.attachment_storage_path,
+            filename=row.attachment_filename,
+            mime_type=row.attachment_mime_type,
+        )
+        response = FileResponse(
+            downloaded.file_object,
+            content_type=downloaded.mime_type,
+            as_attachment=False,
+            filename=downloaded.filename,
+        )
+        response["Cache-Control"] = "private, no-store"
+        response["X-Content-Type-Options"] = "nosniff"
+        return response
+
 
 class PurchaseViewSet(viewsets.ModelViewSet):
     queryset = m.Purchase.objects.select_related(

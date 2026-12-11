@@ -734,6 +734,8 @@ class PurchaseOrderSerializer(serializers.ModelSerializer):
             "currency",
             "notes",
             "attachment_filename",
+            "attachment_mime_type",
+            "attachment_size_bytes",
             "has_attachment",
             "items",
             "created_by_name",

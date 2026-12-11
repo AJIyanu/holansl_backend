@@ -1008,8 +1008,16 @@ class ProcurementItemRequestTests(APITestCase):
             download = self.client.get(
                 reverse("purchase-order-attachment", args=[response.data["id"]])
             )
+            preview = self.client.get(
+                reverse(
+                    "purchase-order-attachment-preview", args=[response.data["id"]]
+                )
+            )
         self.assertEqual(download.status_code, status.HTTP_200_OK)
         self.assertIn(f"{stem}.png", download["Content-Disposition"])
+        self.assertEqual(preview.status_code, status.HTTP_200_OK)
+        self.assertIn("inline", preview["Content-Disposition"])
+        self.assertEqual(preview["X-Content-Type-Options"], "nosniff")
         self.assertEqual(
             PurchaseOrder.objects.get(pk=response.data["id"]).attachment_storage_path,
             f"PROCUREMENT/PURCHASE_ORDERS/{stem}/{stem}.png",

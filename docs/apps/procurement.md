@@ -185,6 +185,9 @@ creation and each status change append detailed activity to every linked item.
 Optional PDF/image attachments are privately stored and permission-protected.
 Attachments accept PDF, JPEG, PNG or WebP up to 5 MB. Status-change reasons are
 optional; when omitted, the attributed old/new state remains in tracker history.
+The recorded attachment can be streamed inline for protected preview through
+`GET /procurement/purchase-orders/{id}/attachment-preview/`; the attachment
+action remains a download.
 
 `GET|POST /procurement/purchases/` records one CRM party as the source, optional
 PO linkage, supplier document reference, currency, logistics method/cost and one
