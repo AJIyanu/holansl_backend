@@ -23,3 +23,4 @@ python manage.py create_default_notification_templates
 python manage.py create_task_notification_templates
 python manage.py createsuperuser_if_not_exists
 python manage.py verify_supabase_storage
+python manage.py disable_staff_email_mfa --confirm

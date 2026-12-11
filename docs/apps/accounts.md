@@ -14,6 +14,15 @@ Sources: [models](../../accounts/models.py), [views](../../accounts/views.py),
 [serializers](../../accounts/serializers.py), [permissions](../../accounts/permissions.py),
 [utilities](../../accounts/utils.py), [audit services](../../accounts/audit_services.py).
 
+## Operations commands
+
+`disable_staff_email_mfa --confirm` disables only email MFA for every staff
+account. Staff with TOTP enabled or an active passkey retain that method. Staff
+without either additional method receive the existing 48-hour MFA grace period.
+Use `--dry-run` to inspect the counts without writing settings; the duration can
+be changed with `--duration-hours`. The command does not revoke existing sessions
+or alter TOTP secrets or passkey credentials.
+
 ## Registered endpoints
 
 Verified from Django's URL resolver and allowed HTTP methods on 2026-09-03.
