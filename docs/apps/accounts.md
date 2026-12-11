@@ -72,6 +72,7 @@ serializer validation and service rules can impose additional restrictions.
 | POST | `/account/mfa/passkey/register/options/` | `PasskeyRegistrationOptionsView`: post | Create browser passkey registration options |
 | POST | `/account/mfa/passkey/register/verify/` | `PasskeyRegistrationVerifyView`: post | Verify and save a browser passkey |
 | POST | `/account/mfa/passkey/login/verify/` | `PasskeyLoginVerifyView`: post | Verify a passkey during login |
+| GET, DELETE | `/account/mfa/passkeys/` and `/account/mfa/passkeys/{id}/` | `PasskeyCredentialViewSet` | List or revoke only the current user's passkeys |
 | GET, DELETE | `/account/sessions/{id}/` | `AuthenticationSessionViewSet` | List or revoke the user's own managed sessions |
 | POST | `/account/sessions/revoke-others/` | `AuthenticationSessionViewSet` | Revoke all of the user's sessions except the current session |
 | POST | `/token/refresh/` | `SessionTokenRefreshView`: post | Refresh only an active managed session |

@@ -71,6 +71,7 @@ from .serializers import (
     HolanTokenObtainPairSerializer,
     PasswordResetConfirmSerializer,
     PasswordResetVerifySerializer,
+    PasskeyCredentialSerializer,
     PermissionSerializer,
     RoleSerializer,
     SessionTokenRefreshSerializer,
@@ -541,6 +542,23 @@ class AuthenticationSessionViewSet(viewsets.ReadOnlyModelViewSet):
             revoked_at=timezone.now(), revoke_reason="user_revoked_others"
         )
         return Response({"detail": "Other sessions were signed out."})
+
+
+class PasskeyCredentialViewSet(viewsets.ReadOnlyModelViewSet):
+    serializer_class = PasskeyCredentialSerializer
+    permission_classes = [IsAuthenticated]
+
+    def get_queryset(self):
+        return PasskeyCredential.objects.filter(user=self.request.user).order_by(
+            "-created_at"
+        )
+
+    def destroy(self, request, *args, **kwargs):
+        passkey = self.get_object()
+        if passkey.revoked_at is None:
+            passkey.revoked_at = timezone.now()
+            passkey.save(update_fields=["revoked_at"])
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class PasswordResetVerifyView(APIView):

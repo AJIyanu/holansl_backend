@@ -5,6 +5,7 @@ from .dashboard import DashboardOverviewView
 from .views import (
     AuditLogViewSet,
     AuthenticationSessionViewSet,
+    PasskeyCredentialViewSet,
     CurrentUserView,
     SelfProfilePictureView,
     SelfProfileUpdateView,
@@ -43,6 +44,9 @@ router.register(
 )
 router.register(
     r"sessions", AuthenticationSessionViewSet, basename="authentication-session"
+)
+router.register(
+    r"mfa/passkeys", PasskeyCredentialViewSet, basename="mfa-passkey"
 )
 router.register(r"roles", RoleViewSet)
 router.register(r"permissions", PermissionViewSet)

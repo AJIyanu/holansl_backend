@@ -44,6 +44,7 @@ from .models import (
     User,
     MFAChallenge,
     MFASettings,
+    PasskeyCredential,
 )
 from .utils import (
     create_audit_log,
@@ -473,6 +474,13 @@ class AuthenticationSessionSerializer(serializers.ModelSerializer):
 
     def get_current(self, obj):
         return str(obj.id) == self.context.get("current_session_id")
+
+
+class PasskeyCredentialSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = PasskeyCredential
+        fields = ("id", "name", "created_at", "last_used_at", "revoked_at")
+        read_only_fields = fields
 
 
 class RoleSummarySerializer(serializers.ModelSerializer):
